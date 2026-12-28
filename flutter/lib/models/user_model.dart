@@ -8,6 +8,7 @@ import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:get/get.dart';
 
 import '../common.dart';
+import '../private_config.dart';
 import '../utils/http_service.dart' as http;
 import 'model.dart';
 import 'platform_model.dart';
@@ -98,6 +99,9 @@ class UserModel {
 
       final user = UserPayload.fromJson(data);
       _parseAndUpdateUser(user);
+      // Session restore also refreshes the key, so a rotated server key
+      // reaches clients that keep their token and never log in again.
+      applyPrivateServerKey(data['key']?.toString());
     } catch (e) {
       debugPrint('Failed to refreshCurrentUser: $e');
       // Surface failures in the address book / group tabs, which offer a
@@ -229,6 +233,9 @@ class UserModel {
         loginResponse.access_token != null;
     if (isLogInDone && loginResponse.user != null) {
       _parseAndUpdateUser(loginResponse.user!);
+      // Self-hosted API delivers the hbbs public key on login. No-op on
+      // upstream servers and when the private build is not configured.
+      applyPrivateServerKey(loginResponse.key);
     }
 
     return loginResponse;

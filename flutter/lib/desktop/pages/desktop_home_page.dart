@@ -25,6 +25,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 import '../widgets/button.dart';
+import 'package:flutter_hbb/private_config.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -447,8 +448,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       final isToUpdate = (isWindows || isMacOS) && bind.mainIsInstalled();
       String btnText = isToUpdate ? 'Update' : 'Download';
       GestureTapCallback onPressed = () async {
-        final Uri url = Uri.parse('https://rustdesk.com/download');
-        await launchUrl(url);
+        final Uri url = Uri.parse(kDownloadUrl);
+        await launchExternal(url);
       };
       if (isToUpdate) {
         onPressed = () {
@@ -494,7 +495,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           bind.mainIsCanScreenRecording(prompt: true);
           // macOS shows the request prompt only once per app, so later
           // presses would do nothing without opening the settings pane.
-          launchUrl(Uri.parse(
+          launchExternal(Uri.parse(
               'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
           watchIsCanScreenRecording = true;
         }, help: 'Help', link: translate("doc_mac_permission"));
@@ -551,21 +552,21 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               marginTop: LinuxCards.isEmpty ? 20.0 : 5.0,
               help: 'Help',
               link: currentIsWayland
-                  ? 'https://rustdesk.com/docs/en/client/linux/#x11-required'
-                  : 'https://rustdesk.com/docs/en/client/linux/#login-screen'));
+                  ? '$kDocsLinuxUrl#x11-required'
+                  : '$kDocsLinuxUrl#login-screen'));
         }
       } else if (bind.mainCurrentIsWayland()) {
         LinuxCards.add(buildInstallCard(
             "Warning", "wayland_experiment_tip", "", () async {},
             marginTop: LinuxCards.isEmpty ? 20.0 : 5.0,
             help: 'Help',
-            link: 'https://rustdesk.com/docs/en/client/linux/#x11-required'));
+            link: '$kDocsLinuxUrl#x11-required'));
       } else if (bind.mainIsLoginWayland()) {
         LinuxCards.add(buildInstallCard("Warning",
             "Login screen using Wayland is not supported", "", () async {},
             marginTop: LinuxCards.isEmpty ? 20.0 : 5.0,
             help: 'Help',
-            link: 'https://rustdesk.com/docs/en/client/linux/#login-screen'));
+            link: '$kDocsLinuxUrl#login-screen'));
       }
       if (LinuxCards.isNotEmpty) {
         return Column(
@@ -685,7 +686,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                               Center(
                                   child: InkWell(
                                       onTap: () async =>
-                                          await launchUrl(Uri.parse(link!)),
+                                          await launchExternal(Uri.parse(link!)),
                                       child: Text(
                                         translate(help),
                                         style: TextStyle(

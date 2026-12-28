@@ -20,6 +20,7 @@ import 'package:get/get.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
 
 import '../../common.dart';
+import 'package:flutter_hbb/private_config.dart';
 import 'dialog.dart';
 import 'login.dart';
 
@@ -432,7 +433,8 @@ class _AddressBookState extends State<AddressBook> {
       filterMenuItem(),
       if (!gFFI.abModel.legacyMode.value && canWrite)
         MenuEntryDivider<String>(),
-      if (!gFFI.abModel.legacyMode.value && canWrite)
+      // The private API service has no web console UI.
+      if (!kPrivateBuild && !gFFI.abModel.legacyMode.value && canWrite)
         getEntry(translate("ab_web_console_tip"), () async {
           final url = await bind.mainGetApiServer();
           if (await canLaunchUrlString(url)) {

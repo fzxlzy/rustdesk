@@ -21,6 +21,8 @@ mod rendezvous_mediator;
 pub use self::rendezvous_mediator::*;
 /// cbindgen:ignore
 pub mod common;
+/// Private (self-hosted) deployment configuration. See `docs/PRIVATE_DEPLOYMENT.md`.
+pub mod private_config;
 #[cfg(not(any(target_os = "ios")))]
 pub mod ipc;
 #[cfg(not(any(

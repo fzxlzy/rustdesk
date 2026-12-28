@@ -24,6 +24,7 @@ import 'package:pull_down_button/pull_down_button.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common.dart';
+import 'package:flutter_hbb/private_config.dart';
 import '../../models/platform_model.dart';
 
 class PeerTabPage extends StatefulWidget {
@@ -567,6 +568,7 @@ class _PeerTabPageState extends State<PeerTabPage>
   }
 
   bool _showWebConsole(PeerTabModel model) =>
+      !kPrivateBuild &&
       model.currentTab == PeerTabIndex.ab.index &&
       gFFI.userModel.isLogin &&
       !gFFI.abModel.legacyMode.value &&

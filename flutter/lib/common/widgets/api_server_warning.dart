@@ -13,6 +13,8 @@ String _resolveApiServer({required String api, required String custom}) {
 }
 
 bool shouldWarnApiServer(String? apiServer) {
+  // Private deployments still need this warning: plain HTTP exposes both the
+  // password and bearer token. The secure configuration is an https:// API URL.
   final uri = Uri.tryParse(apiServer?.trim() ?? '');
   if (uri == null || uri.host.isEmpty || uri.scheme != 'http') {
     return false;

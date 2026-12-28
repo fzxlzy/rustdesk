@@ -183,9 +183,17 @@ class LoginResponse {
   String? tfa_type;
   String? secret;
   UserPayload? user;
+  /// hbbs public key delivered by a self-hosted account API. Upstream servers
+  /// do not send it; the client ignores a missing/empty value.
+  String? key;
 
   LoginResponse(
-      {this.access_token, this.type, this.tfa_type, this.secret, this.user});
+      {this.access_token,
+      this.type,
+      this.tfa_type,
+      this.secret,
+      this.user,
+      this.key});
 
   LoginResponse.fromJson(Map<String, dynamic> json) {
     access_token = json['access_token'];
@@ -193,6 +201,7 @@ class LoginResponse {
     tfa_type = json['tfa_type'];
     secret = json['secret'];
     user = json['user'] != null ? UserPayload.fromJson(json['user']) : null;
+    key = json['key'];
   }
 }
 

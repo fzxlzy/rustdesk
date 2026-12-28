@@ -130,6 +130,8 @@ pub fn init_sodium() {
 
 pub fn global_init() -> bool {
     init_sodium();
+    // Inject the private deployment settings before anything reads Config.
+    crate::private_config::apply();
     #[cfg(all(target_os = "linux", feature = "drm"))]
     crate::platform::linux::dispatch_wayland_display_probe();
     #[cfg(target_os = "linux")]
@@ -1068,7 +1070,8 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 }
 
 pub fn check_software_update() {
-    if is_custom_client() {
+    // A private build must never contact api.rustdesk.com/version/latest.
+    if crate::private_config::is_private_build() || is_custom_client() {
         return;
     }
     let opt = LocalConfig::get_option(keys::OPTION_ENABLE_CHECK_UPDATE);
@@ -1317,6 +1320,12 @@ fn get_api_server_(api: String, custom: String) -> String {
         } else {
             return format!("http://{}", s);
         }
+    }
+    // Private builds have no official Web console to fall back to. With
+    // SERVER_HOST injected, get_custom_rendezvous_server() is always non-empty
+    // above, so this is an explicit guard rather than a reachable path.
+    if crate::private_config::is_private_build() {
+        return String::new();
     }
     "https://admin.rustdesk.com".to_owned()
 }
@@ -2203,6 +2212,13 @@ pub async fn get_key(sync: bool) -> String {
         options.remove("key").unwrap_or_default()
     };
     if key.is_empty() {
+        // In a private build the key is delivered by the account API on login.
+        // Before login there is deliberately no key: never fall back to the
+        // official public key, which would encrypt registration attempts with
+        // a key our own hbbs cannot decrypt.
+        if crate::private_config::is_private_build() {
+            return String::new();
+        }
         key = config::RS_PUB_KEY.to_owned();
     }
     key

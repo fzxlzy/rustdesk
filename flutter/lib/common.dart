@@ -29,6 +29,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
+import 'private_config.dart';
 import 'common/widgets/overlay.dart';
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
@@ -1158,7 +1159,7 @@ Widget createDialogContent(String text) {
         ..onTap = () {
           String linkText = match.group(0) ?? '';
           linkText = linkText.replaceAll(RegExp(r'[.,;!?]+$'), '');
-          launchUrl(Uri.parse(linkText));
+          launchExternal(Uri.parse(linkText));
         },
     ));
     start = match.end;
@@ -1246,7 +1247,7 @@ void msgBox(SessionID sessionId, String type, String title, String text,
 
   jumplink() {
     if (link.startsWith('http')) {
-      launchUrl(Uri.parse(link));
+      launchExternal(Uri.parse(link));
     }
   }
 
@@ -3812,7 +3813,7 @@ Widget loadPowered(BuildContext context) {
     cursor: SystemMouseCursors.click,
     child: GestureDetector(
       onTap: () {
-        launchUrl(Uri.parse('https://rustdesk.com'));
+        launchExternal(Uri.parse(kBrandHomeUrl));
       },
       child: Opacity(
           opacity: 0.5,
@@ -4367,4 +4368,23 @@ Widget? buildAvatarWidget({
       errorBuilder: (_, __, ___) => fallback ?? SizedBox.shrink(),
     ),
   );
+}
+
+/// Open an external link, unless this is a private (self-hosted) build.
+///
+/// Private builds carry no official rustdesk.com URLs, so this is a no-op
+/// there. Keeping every external launch behind this function means a private
+/// build cannot phone home even if a new upstream link is added later.
+Future<void> launchExternal(Uri uri) async {
+  if (kPrivateBuild || uri.toString().isEmpty) return;
+  if (await canLaunchUrl(uri)) {
+    await launchUrl(uri);
+  }
+}
+
+Future<void> launchExternalString(String url) async {
+  if (kPrivateBuild || url.isEmpty) return;
+  final uri = Uri.tryParse(url);
+  if (uri == null) return;
+  await launchExternal(uri);
 }

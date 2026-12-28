@@ -17,6 +17,8 @@ import '../../consts.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import 'home_page.dart';
+import 'package:flutter_hbb/private_config.dart';
+import 'package:flutter_hbb/common.dart';
 
 /// Connection page for connecting to a remote peer.
 class ConnectionPage extends StatefulWidget implements PageShape {
@@ -124,16 +126,16 @@ class _ConnectionPageState extends State<ConnectionPage> {
         ? const SizedBox(height: 0)
         : InkWell(
             onTap: () async {
-              final url = 'https://rustdesk.com/download';
+              final url = kDownloadUrl;
               // https://pub.dev/packages/url_launcher#configuration
               // https://developer.android.com/training/package-visibility/use-cases#open-urls-custom-tabs
               //
-              // `await launchUrl(Uri.parse(url))` can also run if skip
+              // `await launchExternal(Uri.parse(url))` can also run if skip
               // 1. The following check
               // 2. `<action android:name="android.support.customtabs.action.CustomTabsService" />` in AndroidManifest.xml
               //
               // But it is better to add the check.
-              await launchUrl(Uri.parse(url));
+              await launchExternal(Uri.parse(url));
             },
             child: Container(
                 alignment: AlignmentDirectional.center,

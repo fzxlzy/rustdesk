@@ -17,7 +17,7 @@ on:
         default: ""
         type: string
       tag:
-        description: "Optional release tag; set to also publish a GitHub Release"
+        description: "Optional release tag; leave empty to auto-publish to private-latest"
         required: false
         default: ""
         type: string
@@ -141,9 +141,20 @@ jobs:
           path: rustdesk-android-arm64.apk
           if-no-files-found: error
 
+      - name: Resolve release tag
+        id: release-tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="private-latest"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
-        if: inputs.tag != ''
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
-          tag_name: ${{ inputs.tag }}
+          tag_name: ${{ steps.release-tag.outputs.tag }}
+          name: ${{ steps.release-tag.outputs.tag }}
+          prerelease: ${{ inputs.tag == '' }}
           files: rustdesk-android-arm64.apk

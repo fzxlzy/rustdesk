@@ -162,7 +162,7 @@ python build.py --flutter --no-drm
 | `Build client - macOS` | macos-14 | `rustdesk-macos-arm64.zip` |
 | `Build client - Android` | ubuntu-22.04 | `rustdesk-android-arm64.apk`（单 arm64 架构） |
 
-四条工作流共用三个手动输入：`server_host`（必填，本次编译注入的私有服务器地址）、`brand`（可选）、`tag`（可选，填写后把安装包发布到该 GitHub Release）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**，因此不同系统、不同环境可以各自填不同地址。产物同时上传为 artifact；填写 `tag` 时用 `softprops/action-gh-release` 发布 Release。
+四条工作流共用三个手动输入：`server_host`（必填，本次编译注入的私有服务器地址）、`brand`（可选）、`tag`（可选，留空自动发布到 `private-latest`）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**，因此不同系统、不同环境可以各自填不同地址。产物同时上传为 artifact，并用 `softprops/action-gh-release` **自动发布 Release**：`tag` 留空时发布/更新 `private-latest`（标记为 prerelease），四个平台依次跑完即把各自安装包汇集到同一个版本；需要正式版本号时填 `tag`（如 `v1.5.5-private.1`），发布为非 prerelease 的独立版本。
 
 日常仍然只看 `Verify client` 与服务端 `Verify server`；这四条只在需要出安装包时手动触发，可单独禁用。首次使用建议先跑通 Linux 一条，再逐个启用其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
 

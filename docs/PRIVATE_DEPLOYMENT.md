@@ -146,10 +146,25 @@ docker compose exec hbbs rustdesk-utils init admin '强密码'
 
 ```
 python private_build.py --host rd.example.com --api https://rd.example.com:21114 --brand "我的组织"
-python build.py --flutter --release
+python build.py --flutter --no-drm
 ```
 
-打包分发给成员即可，无需任何后续配置。
+打包分发给成员即可，无需任何后续配置。（`build.py` 内部已使用 `--release` 构建 Rust 侧，`--no-drm` 可省去 libdrmtap 的额外依赖。）
+
+### 6.3 按系统单独编译安装包（GitHub Actions）
+
+不使用上游那条 3000+ 行的全平台流水线；每个系统一条独立工作流，在 Actions 页面单独运行、单独配置、互不影响：
+
+| 工作流 | Runner | 产物 |
+| --- | --- | --- |
+| `Build client - Linux` | ubuntu-22.04 | `rustdesk-*.deb` |
+| `Build client - Windows` | windows-2022 | `rustdesk-windows-x64.zip` |
+| `Build client - macOS` | macos-14 | `rustdesk-macos-arm64.zip` |
+| `Build client - Android` | ubuntu-22.04 | `rustdesk-android-arm64.apk`（单 arm64 架构） |
+
+四条工作流共用三个手动输入：`server_host`（必填，本次编译注入的私有服务器地址）、`brand`（可选）、`tag`（可选，填写后把安装包发布到该 GitHub Release）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**，因此不同系统、不同环境可以各自填不同地址。产物同时上传为 artifact；填写 `tag` 时用 `softprops/action-gh-release` 发布 Release。
+
+日常仍然只看 `Verify client` 与服务端 `Verify server`；这四条只在需要出安装包时手动触发，可单独禁用。首次使用建议先跑通 Linux 一条，再逐个启用其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
 
 ## 7. 验证清单
 

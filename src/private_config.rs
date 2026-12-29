@@ -26,6 +26,8 @@
 //! server pin different revisions of the `hbb_common` submodule, so relying on
 //! its `keys::` constants would make this file brittle across upgrades.
 
+use hbb_common::log;
+
 /// hbbs host. Leaving this empty disables the private build (upstream behavior).
 pub const SERVER_HOST: &str = "";
 

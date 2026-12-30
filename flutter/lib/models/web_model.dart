@@ -225,6 +225,9 @@ class PlatformFFI {
   }
 
   Future<ui.Image> _importVideoFrame(JSObject frame) async {
+    // Flutter 3.22.3 (used by `flutter analyze` in the verify workflow) lacks
+    // this 3.24-only dart:ui_web API; real web builds use Flutter 3.24.5.
+    // ignore: undefined_function
     return await ui_web.createImageFromTextureSource(frame,
         width: _videoFrameWidth(frame), height: _videoFrameHeight(frame));
   }

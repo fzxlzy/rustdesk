@@ -211,17 +211,37 @@ Docker 部署时用 `docker exec -w /data hbbs rustdesk-utils adduser ...`（`ru
 
 注意：**隐藏的是展示，不是 ID 本身**。客户端编译期只固化 `api-server`；登录成功后才写入 `custom-rendezvous-server` / `relay-server` / `key` 并向 hbbs 注册、持有 ID，所以「登录即入口」与「登录后下发」正好衔接：未登录时不产生 ID 展示，登录后由地址簿接管。地址簿 `/api/ab/peers` 返回的 `id` 正是这个 RustDesk ID，点击连接时用它寻址，因此 ID 不能从协议层删除 —— 去掉 UI 不影响被控，也不影响同账号设备的免密直连。
 
+### 6.6 服务端管理后台：权限与设备分配
+
+浏览器打开 `https://rd.example.com:21114/admin`，用**管理员账号**（`rustdesk-utils init` 或 `API_ADMIN_PASSWORD` 创建的首个账号）登录。它同样由 hbbs 自身提供，不需要额外服务、端口或环境变量，复用已有的 TLS、登录限速和 token 撤销机制。
+
+权限只有两档，和客户端地址簿直接对应：
+
+| 角色 | 客户端地址簿 | 后台 |
+|---|---|---|
+| 普通账号 | 只能看到分配给自己的设备 | `/api/admin/*` 返回 403 |
+| 管理员 | **组织内全部设备**（拥有所有权限） | 完整管理 |
+
+所以「给某个账户所有权限」就是把该账号设为管理员：它的客户端地址簿自动列出所有 PC，无需逐台分配。后台页面可以：
+
+- 查看全部账号（角色、设备数）和已登录过的所有机器（RustDesk ID、名称、系统、归属账号、在线状态、最后在线、是否记住密码）；
+- 创建账号、改密码 / 显示名、授予或撤销管理员、强制下线（清空该账号所有 token）、删除账号；
+- 把任意设备**自由分配**给任意账号，改别名 / 备注，或移除设备记录（设备下次登录会自动重新登记，不会永久丢失）。
+
+安全约束：管理员不能删除自己、不能撤销自己的管理员角色、不能删掉最后一个管理员；所有管理接口每次请求都重新校验 `is_admin`，仅打开 HTML 页面不获得任何权限。接口清单见服务端 `docs/environment-variables.md` 的 Administration console 小节；`Verify server` 工作流已把后台页面、403 拦截、提权、设备分配、强制下线和删除纳入 HTTPS 冒烟测试。
+
 ## 7. 验证清单
 
 - 「设置 → 网络」里只有 API 地址被锁定（编译期 `OVERWRITE_SETTINGS`）；**登录前 ID 服务器、中继、Key 均为空**，且不会回落官方常量。
 - 抓包确认没有 `rustdesk.com` / `admin.rustdesk.com` / `api.rustdesk.com` / `rs-ny.rustdesk.com` 的 DNS 或连接；登录前主机未与任何 hbbs 建连。
 - 用账号登录后「设置 → 网络」的 ID 服务器、中继、Key 自动变为服务端下发值，Key 等于 `id_ed25519.pub`；服务端日志出现 `Private build active: api=..., hbbs/relay/key delivered on login` 与 `API will deliver rendezvous=..., relay=... on login`。
-- 登录后地址簿出现该账号下所有登录过的机器；点击可免密直连（首次连接勾「记住密码」后回写 hash）。
+- 登录后地址簿出现该账号下所有登录过的机器；点击可免密直连（首次连接勾「记住密码」后回写 hash）。管理员账号的地址簿应出现组织内**全部**设备。
+- `/admin` 后台能列出所有账号与设备；普通账号调用 `/api/admin/*` 返回 403；设备改归属后出现在目标账号地址簿中。
 - 轮换测试：备份后替换 `id_ed25519`，或改 `RELAY` / `API_RENDEZVOUS_SERVER` / `API_RELAY_SERVER` 并重启服务端，重新登录（或触发 `/api/currentUser`）后三个选项自动更新，仍能连接，客户端无需重新打包。
 
 ## 8. 已知限制与可选彻底清理
 
-1. **编译验证交给 GitHub Actions**：本机 `cargo check` 在 SMB 共享 + Rust 1.101 上 rustc 稳定崩溃（`0xc0000005`），Flutter/Dart 工具链也不可用。两个仓库均已新增 `.github/workflows/verify.yml`；服务端流水线会在 Linux 上执行 `cargo check`、测试、构建，并启动真实 hbbs/hbbr，通过自签名 HTTPS 验证健康检查、登录下发 key/rendezvous/relay、设备列表、会话恢复、注册渠道、登出失效和登录限速。工作流已通过 actionlint，但需推送到 GitHub 后以实际运行结果为准。
+1. **编译验证交给 GitHub Actions**：本机 `cargo check` 在 SMB 共享 + Rust 1.101 上 rustc 稳定崩溃（`0xc0000005`），Flutter/Dart 工具链也不可用。两个仓库均已新增 `.github/workflows/verify.yml`；服务端流水线会在 Linux 上执行 `cargo check`、测试、构建，并启动真实 hbbs/hbbr，通过自签名 HTTPS 验证健康检查、登录下发 key/rendezvous/relay、设备列表、会话恢复、注册渠道、管理后台的权限与设备分配、登出失效和登录限速。工作流已通过 actionlint，但需推送到 GitHub 后以实际运行结果为准。
 2. **子模块常量仍在二进制里**：`RENDEZVOUS_SERVERS` / `RS_PUB_KEY` 未修改（两仓库 pin 的 `hbb_common` 版本不同，改子模块需要维护 fork）。私有构建下它们不可达；若要求源码级零残留，可在自己的 `hbb_common` fork 中把这两个常量改为组织地址/公钥，不影响本方案的收口逻辑。
 3. **文案残留**：`src/lang/*.rs` 与 `src/ui/*.tis`（已废弃 Sciter UI）里仍有官方文档 URL 文案，Flutter 构建下不会展示，也未清理以免制造大 diff。
 4. **更新入口 UI**：`desktop_home_page.dart` 的更新卡片依赖 `updateUrl` 非空，私有构建下 `check_software_update` 被禁后为空，因此不会显示；「关于」页的品牌文字会显示为 `kBrandName`，但标题 `translate('About RustDesk')` 未改（翻译键），如介意可一并替换。

@@ -188,6 +188,12 @@ rustdesk-utils init [用户名] [密码]     # 首次部署一次性初始化
 
 Docker 部署时用 `docker exec -w /data hbbs rustdesk-utils adduser ...`（`rustdesk-utils` 读 `DB_URL`，需与 hbbs 指向同一个 `/data` 数据库）。注册接口按来源 IP 限速（5 次失败 / 5 分钟），校验用户名格式、密码长度与重名；删除或轮换 `API_REGISTER_TOKEN` 即关闭渠道。服务端的 `Verify server` 工作流已把这个渠道纳入 HTTPS 冒烟测试。
 
+### 6.5 私有构建的首页：登录即入口
+
+私有构建（`kPrivateBuild = true`）下，首页左栏**不再显示本机 ID、一次性密码和「Your Desktop」提示**，设置入口单独保留；启动即弹出登录框，未登录时不能关闭，会话失效或登出会自动再次弹出。右侧「输入远程 ID」连接框保留，用于地址簿之外的直连。
+
+注意：**隐藏的是展示，不是 ID 本身**。客户端在编译期就固化了 `custom-rendezvous-server` / `relay-server` / `api-server`（由 `SERVER_HOST` 推导），所以未登录时本机已经向 hbbs 注册并持有 ID；登录响应里下发的只有 hbbs 公钥 `key`（写入 `key` 选项，触发 rendezvous 重连）。地址簿 `/api/ab/peers` 返回的 `id` 正是这个 RustDesk ID，点击连接时用它寻址，因此 ID 不能从协议层删除 —— 去掉 UI 不影响被控，也不影响同账号设备的免密直连。
+
 ## 7. 验证清单
 
 - 客户端「设置 → 网络」里的 ID 服务器显示为组织地址且改不动（被 `OVERWRITE_SETTINGS` 锁定）；**登录前 Key 为空**。

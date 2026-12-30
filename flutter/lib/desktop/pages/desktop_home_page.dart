@@ -26,6 +26,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 import '../widgets/button.dart';
 import 'package:flutter_hbb/private_config.dart';
+import 'package:flutter_hbb/common/widgets/login.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -44,6 +45,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   bool get wantKeepAlive => true;
   var systemError = '';
   StreamSubscription? _uniLinksSubscription;
+  var _loginSubscription;
   var svcStopped = false.obs;
   var watchIsCanScreenRecording = false;
   var watchIsProcessTrust = false;
@@ -92,8 +94,16 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: loadLogo(),
       ),
       buildTip(context),
-      if (!isOutgoingOnly) buildIDBoard(context),
-      if (!isOutgoingOnly) buildPasswordBoard(context),
+      // In a private build members connect through the account address book,
+      // so the local ID / one-time password board is never needed. The ID is
+      // still registered with hbbs and still used for peer connections.
+      if (kPrivateBuild)
+        Align(
+          alignment: Alignment.centerRight,
+          child: buildPopupMenu(context),
+        ),
+      if (!isOutgoingOnly && !kPrivateBuild) buildIDBoard(context),
+      if (!isOutgoingOnly && !kPrivateBuild) buildPasswordBoard(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -389,6 +399,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   buildTip(BuildContext context) {
+    // A private build opens with the login dialog, so the "Your Desktop /
+    // share your ID and password" copy is both wrong and confusing.
+    if (kPrivateBuild) return const SizedBox.shrink();
     final isOutgoingOnly = bind.isOutgoingOnly();
     return Padding(
       padding:
@@ -883,6 +896,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       });
     }
     WidgetsBinding.instance.addObserver(this);
+
+    // A private build is account-only: prompt for login on startup and again
+    // whenever the session is lost (401 on /api/currentUser, or logout).
+    if (kPrivateBuild) {
+      promptLogin() {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !gFFI.userModel.isLogin) loginDialog();
+        });
+      }
+      _loginSubscription = gFFI.userModel.userName.listen((name) {
+        if (name.isEmpty) promptLogin();
+      });
+      promptLogin();
+    }
   }
 
   _updateWindowSize() {
@@ -901,6 +928,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   @override
   void dispose() {
+    _loginSubscription?.cancel();
     _uniLinksSubscription?.cancel();
     Get.delete<RxBool>(tag: 'stop-service');
     _updateTimer?.cancel();

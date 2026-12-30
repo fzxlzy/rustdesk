@@ -1,0 +1,464 @@
+name: Build client
+
+# Single installer entry point. Pick the platforms you want in "Run workflow";
+# every selected platform is built in parallel from the same private server
+# configuration, then all installers are published to one Release (private-latest
+# by default, or the tag supplied in the form).
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_host:
+        description: "API server host baked into the installers, e.g. rd.example.com (hbbs/relay/key are delivered on login)"
+        required: true
+        type: string
+      build_linux:
+        description: "Build Linux (.deb)"
+        required: false
+        default: true
+        type: boolean
+      build_windows:
+        description: "Build Windows (x64 zip)"
+        required: false
+        default: true
+        type: boolean
+      build_macos:
+        description: "Build macOS (arm64 zip)"
+        required: false
+        default: true
+        type: boolean
+      build_android:
+        description: "Build Android (arm64 APK)"
+        required: false
+        default: true
+        type: boolean
+      brand:
+        description: "Organization name shown in the UI (optional)"
+        required: false
+        default: ""
+        type: string
+      tag:
+        description: "Optional release tag; leave empty to auto-publish to private-latest"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.22.3"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  generate-bridge:
+    if: ${{ inputs.build_linux || inputs.build_windows || inputs.build_macos || inputs.build_android }}
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  build-linux:
+    name: build Linux installer
+    if: ${{ inputs.build_linux }}
+    needs: [generate-bridge]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Configure private server for this build
+        run: python3 private_build.py --host "${{ inputs.server_host }}" --brand "${{ inputs.brand }}"
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake curl libasound2-dev libclang-dev libgtk-3-dev \
+            libunwind-dev libva-dev libvdpau-dev libxcb-randr0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev \
+            nasm pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Restore generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        run: $VCPKG_ROOT/vcpkg install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Resolve Flutter dependencies
+        working-directory: flutter
+        shell: bash
+        run: |
+          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' pubspec.yaml
+          git apply ../.github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          flutter pub get --enforce-lockfile
+
+      - name: Build Linux deb package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ./build.py --flutter --no-drm
+          ls -lh rustdesk-*.deb
+
+      - name: Upload installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-client-linux-x86_64
+          path: rustdesk-*.deb
+          if-no-files-found: error
+
+  build-windows:
+    name: build Windows installer
+    if: ${{ inputs.build_windows }}
+    needs: [generate-bridge]
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Configure private server for this build
+        shell: bash
+        run: python3 private_build.py --host "${{ inputs.server_host }}" --brand "${{ inputs.brand }}"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Restore generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Ensure unzip is available for Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Resolve Flutter dependencies
+        working-directory: flutter
+        shell: bash
+        run: |
+          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' pubspec.yaml
+          git apply ../.github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          flutter pub get --enforce-lockfile
+
+      - name: Build Windows client
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ./build.py --flutter --hwcodec --portable --skip-portable-pack
+          cd flutter/build/windows/x64/runner/Release
+          7z a -tzip "${{ github.workspace }}/rustdesk-windows-x64.zip" .
+          ls -lh "${{ github.workspace }}/rustdesk-windows-x64.zip"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-client-windows-x64
+          path: rustdesk-windows-x64.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: build macOS app
+    if: ${{ inputs.build_macos }}
+    needs: [generate-bridge]
+    runs-on: macos-14
+    timeout-minutes: 180
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Configure private server for this build
+        run: python3 private_build.py --host "${{ inputs.server_host }}" --brand "${{ inputs.brand }}"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Restore generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: arm64-osx
+        run: $VCPKG_ROOT/vcpkg install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Resolve Flutter dependencies
+        working-directory: flutter
+        shell: bash
+        run: |
+          sed -i '' -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' pubspec.yaml
+          git apply ../.github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          flutter pub get --enforce-lockfile
+
+      - name: Build macOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ./build.py --flutter --hwcodec --unix-file-copy-paste
+          cd flutter/build/macos/Build/Products/Release
+          ditto -c -k --sequesterRsrc --keepParent RustDesk.app "${{ github.workspace }}/rustdesk-macos-arm64.zip"
+          ls -lh "${{ github.workspace }}/rustdesk-macos-arm64.zip"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-client-macos-arm64
+          path: rustdesk-macos-arm64.zip
+          if-no-files-found: error
+
+  build-android:
+    name: build Android APK
+    if: ${{ inputs.build_android }}
+    needs: [generate-bridge]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      FLUTTER_VERSION: "3.24.5"
+      NDK_VERSION: "r28c"
+      CARGO_NDK_VERSION: "3.1.2"
+      ANDROID_TARGET: aarch64-linux-android
+      ANDROID_ABI: arm64-v8a
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Configure private server for this build
+        run: python3 private_build.py --host "${{ inputs.server_host }}" --brand "${{ inputs.brand }}"
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl libclang-dev nasm pkg-config unzip
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+
+      - name: Restore generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch Flutter
+        run: |
+          cd "$(dirname "$(dirname "$(which flutter)")")"
+          git apply "${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+
+      - name: Resolve Flutter dependencies
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: setup-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        run: ./flutter/build_android_deps.sh "${{ env.ANDROID_ABI }}"
+
+      - name: Build rustdesk library
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          rustup target add "${{ env.ANDROID_TARGET }}"
+          cargo install cargo-ndk --version "${{ env.CARGO_NDK_VERSION }}" --locked
+          ./flutter/ndk_arm64.sh
+          mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
+          cp "./target/${{ env.ANDROID_TARGET }}/release/liblibrustdesk.so" \
+             ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+          cp "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+             ./flutter/android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Build APK
+        shell: bash
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          set -euo pipefail
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+          (cd flutter && flutter build apk --release --target-platform android-arm64)
+          mv ./flutter/build/app/outputs/flutter-apk/app-release.apk ./rustdesk-android-arm64.apk
+          ls -lh rustdesk-android-arm64.apk
+
+      - name: Upload installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-client-android-arm64
+          path: rustdesk-android-arm64.apk
+          if-no-files-found: error
+
+  # Publish once, after every selected platform finished, so parallel jobs do
+  # not race to create the same Release.
+  publish:
+    name: publish Release
+    if: ${{ always() && !contains(needs.*.result, 'failure') && (inputs.build_linux || inputs.build_windows || inputs.build_macos || inputs.build_android) }}
+    needs: [build-linux, build-windows, build-macos, build-android]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Download Linux installer
+        if: ${{ inputs.build_linux }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rustdesk-client-linux-x86_64
+          path: dist
+
+      - name: Download Windows installer
+        if: ${{ inputs.build_windows }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rustdesk-client-windows-x64
+          path: dist
+
+      - name: Download macOS app
+        if: ${{ inputs.build_macos }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rustdesk-client-macos-arm64
+          path: dist
+
+      - name: Download Android APK
+        if: ${{ inputs.build_android }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rustdesk-client-android-arm64
+          path: dist
+
+      - name: Resolve release tag
+        id: release-tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="private-latest"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          ls -lh dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
+        with:
+          tag_name: ${{ steps.release-tag.outputs.tag }}
+          name: ${{ steps.release-tag.outputs.tag }}
+          prerelease: ${{ inputs.tag == '' }}
+          files: dist/*

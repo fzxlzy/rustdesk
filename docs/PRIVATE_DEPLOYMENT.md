@@ -168,20 +168,22 @@ python build.py --flutter --no-drm
 
 打包分发给成员即可，无需任何后续配置。（`build.py` 内部已使用 `--release` 构建 Rust 侧，`--no-drm` 可省去 libdrmtap 的额外依赖。）
 
-### 6.3 按系统单独编译安装包（GitHub Actions）
+### 6.3 选择系统编译安装包（GitHub Actions）
 
-不使用上游那条 3000+ 行的全平台流水线；每个系统一条独立工作流，在 Actions 页面单独运行、单独配置、互不影响：
+客户端仓库只保留两个可见工作流：`Verify client`（编译验证）和 `Build client`（出包），外加被二者复用的 `bridge.yml`（`workflow_call`，不会出现在手动运行列表）。上游那些全平台巨型流水线、nightly / tag / PR 检查工作流已从仓库移除，因此不会再自动触发、产生启动失败记录或消耗额度。
 
-| 工作流 | Runner | 产物 |
+`Build client` 是唯一打包入口，手动触发时用 4 个勾选项选择本次要构建的系统（默认全选）：
+
+| 勾选项 | Runner | 产物 |
 | --- | --- | --- |
-| `Build client - Linux` | ubuntu-22.04 | `rustdesk-*.deb` |
-| `Build client - Windows` | windows-2022 | `rustdesk-windows-x64.zip` |
-| `Build client - macOS` | macos-14 | `rustdesk-macos-arm64.zip` |
-| `Build client - Android` | ubuntu-22.04 | `rustdesk-android-arm64.apk`（单 arm64 架构） |
+| `build_linux` | ubuntu-22.04 | `rustdesk-*.deb` |
+| `build_windows` | windows-2022 | `rustdesk-windows-x64.zip` |
+| `build_macos` | macos-14 | `rustdesk-macos-arm64.zip` |
+| `build_android` | ubuntu-22.04 | `rustdesk-android-arm64.apk`（单 arm64 架构） |
 
-四条工作流共用三个手动输入：`server_host`（必填，本次编译注入的唯一固化值 —— API 地址；hbbs/relay/key 仍由登录下发）、`brand`（可选）、`tag`（可选，留空自动发布到 `private-latest`）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**，因此不同系统、不同环境可以各自填不同地址。产物同时上传为 artifact，并用 `softprops/action-gh-release` **自动发布 Release**：`tag` 留空时发布/更新 `private-latest`（标记为 prerelease），四个平台依次跑完即把各自安装包汇集到同一个版本；需要正式版本号时填 `tag`（如 `v1.5.5-private.1`），发布为非 prerelease 的独立版本。
+其余输入：`server_host`（必填，本次编译注入的唯一固化值 —— API 地址；hbbs/relay/key 仍由登录下发）、`brand`（可选）、`tag`（可选，留空自动发布到 `private-latest`）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**。一次 dispatch 只生成一次 bridge，选中的平台并行构建；最后有一个 `publish` job 汇总所有安装包，用 `softprops/action-gh-release` **一次性发布 Release**（避免并行 job 抢建同名 Release）：`tag` 留空时发布/更新 `private-latest`（prerelease），需要正式版本号时填 `tag`（如 `v1.5.5-private.1`）。各平台产物同时也上传为 artifact。
 
-日常仍然只看 `Verify client` 与服务端 `Verify server`；这四条只在需要出安装包时手动触发，可单独禁用。首次使用建议先跑通 Linux 一条，再逐个启用其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
+日常只看 `Verify client` 与服务端 `Verify server`；`Build client` 只在需要出安装包时手动运行。首次使用建议只勾 `build_linux` 跑通，再逐个加入其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
 
 ### 6.4 创建账户渠道
 

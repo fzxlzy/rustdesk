@@ -1321,9 +1321,10 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    // Private builds have no official Web console to fall back to. With
-    // SERVER_HOST injected, get_custom_rendezvous_server() is always non-empty
-    // above, so this is an explicit guard rather than a reachable path.
+    // Private builds have no official Web console to fall back to. The API
+    // address is injected into `api-server` by private_config::apply(), so the
+    // `api` argument is normally returned above; this is an explicit guard
+    // rather than a reachable path.
     if crate::private_config::is_private_build() {
         return String::new();
     }

@@ -364,7 +364,19 @@ impl RendezvousMediator {
                 && !crate::platform::installing_service()
             {
                 let mut futs = Vec::new();
-                let servers = Config::get_rendezvous_servers();
+                // A private build has no build-time rendezvous host: it is
+                // delivered by the account API on login. Until then start no
+                // connection at all, otherwise Config::get_rendezvous_servers()
+                // falls back to the built-in official rendezvous server.
+                // Writing `custom-rendezvous-server` makes CheckIfRestart call
+                // restart(), which interrupts the retry wait immediately.
+                let servers = if crate::private_config::is_private_build()
+                    && Config::get_option("custom-rendezvous-server").is_empty()
+                {
+                    Vec::new()
+                } else {
+                    Config::get_rendezvous_servers()
+                };
                 SHOULD_EXIT.store(false, Ordering::SeqCst);
                 MANUAL_RESTARTED.store(false, Ordering::SeqCst);
                 for host in servers.clone() {

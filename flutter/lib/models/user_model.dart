@@ -99,9 +99,13 @@ class UserModel {
 
       final user = UserPayload.fromJson(data);
       _parseAndUpdateUser(user);
-      // Session restore also refreshes the key, so a rotated server key
-      // reaches clients that keep their token and never log in again.
-      applyPrivateServerKey(data['key']?.toString());
+      // Session restore also refreshes the connection config, so a rotated
+      // key or a moved hbbs/hbbr reaches clients that never log in again.
+      applyPrivateServerConfig(
+        key: data['key']?.toString(),
+        rendezvousServer: data['rendezvous_server']?.toString(),
+        relayServer: data['relay_server']?.toString(),
+      );
     } catch (e) {
       debugPrint('Failed to refreshCurrentUser: $e');
       // Surface failures in the address book / group tabs, which offer a
@@ -233,9 +237,13 @@ class UserModel {
         loginResponse.access_token != null;
     if (isLogInDone && loginResponse.user != null) {
       _parseAndUpdateUser(loginResponse.user!);
-      // Self-hosted API delivers the hbbs public key on login. No-op on
-      // upstream servers and when the private build is not configured.
-      applyPrivateServerKey(loginResponse.key);
+      // Self-hosted API delivers the whole connection config on login.
+      // No-op on upstream servers and when private build is not configured.
+      applyPrivateServerConfig(
+        key: loginResponse.key,
+        rendezvousServer: loginResponse.rendezvous_server,
+        relayServer: loginResponse.relay_server,
+      );
     }
 
     return loginResponse;

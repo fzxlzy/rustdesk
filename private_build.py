@@ -3,21 +3,20 @@
 
     python private_build.py --host rd.example.com
 
-The server address is the ONLY value that has to be configured. The hbbs
-public key is delivered by the account API after the user logs in, so it is
-not baked into the installer and can be rotated purely server-side.
+The API server address is the ONLY value that has to be configured. Everything
+about the actual connection -- hbbs host, relay host and public key -- is
+delivered by the account API after the user logs in, so none of it is baked
+into the installer and all of it can be changed purely server-side.
 
 This is the only configuration step for the client. It writes the two files
 that make up the single configuration point:
 
-    src/private_config.rs           Rust side (server address, API, relay)
-    flutter/lib/private_config.dart Dart side (brand / external links)
+    src/private_config.rs           Rust side (API address only)
+    flutter/lib/private_config.dart  Dart side (brand / external links)
 
-Everything else is derived: API = http://<host>:21114, relay = <host>,
-P2P options restored, official endpoints and update checks disabled.
-
-Use --key only for offline/pre-login setups where a key must be preloaded.
-Use --reset to restore the upstream (non-private) behavior.
+Everything else is derived: API = http://<host>:21114, sign-up page =
+<api>/register, P2P options restored, official endpoints and update checks
+disabled. Use --reset to restore the upstream (non-private) behavior.
 """
 
 import argparse
@@ -53,20 +52,14 @@ def replace_const(text: str, name: str, value: str, rust_type: str = "&str") -> 
     return new
 
 
-def configure_rust(host: str, key: str, api: str, relay: str) -> None:
+def configure_rust(host: str, api: str) -> None:
     text = RUST_CFG.read_text(encoding="utf-8")
     text = re.subn(
         r'(pub const SERVER_HOST: &str = )"[^"]*";',
         rf'\g<1>"{host}";', text, count=1)[0]
     text = re.subn(
-        r'(pub const SERVER_KEY: &str = )"[^"]*";',
-        rf'\g<1>"{key}";', text, count=1)[0]
-    text = re.subn(
         r'(pub const API_SERVER: &str = )"[^"]*";',
         rf'\g<1>"{api}";', text, count=1)[0]
-    text = re.subn(
-        r'(pub const RELAY_SERVER: &str = )"[^"]*";',
-        rf'\g<1>"{relay}";', text, count=1)[0]
     RUST_CFG.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -82,16 +75,14 @@ def configure_dart(private: bool, brand: str, register_url: str) -> None:
 
 def main() -> int:
     p = argparse.ArgumentParser(description="One-command private build configuration")
-    p.add_argument("--host", help="hbbs host (domain or IP), e.g. rd.example.com")
-    p.add_argument("--key", default="", help="optional preloaded hbbs public key (normally left empty: delivered on login)")
+    p.add_argument("--host", help="API server host (domain or IP), e.g. rd.example.com")
     p.add_argument("--api", default="", help="API base URL (default: derive http://<host>:21114)")
-    p.add_argument("--relay", default="", help="relay host (default: same as --host)")
     p.add_argument("--brand", default="", help="organization name shown in the UI")
     p.add_argument("--reset", action="store_true", help="restore upstream behavior")
     args = p.parse_args()
 
     if args.reset:
-        configure_rust("", "", "", "")
+        configure_rust("", "")
         configure_dart(False, "", "")
         print("Reset to upstream (official) behavior.")
         return 0
@@ -100,15 +91,13 @@ def main() -> int:
 
     api = args.api or f"http://{args.host}:21114"
     register_url = api.rstrip("/") + "/register"
-    configure_rust(args.host, args.key, args.api, args.relay)
+    configure_rust(args.host, args.api)
     configure_dart(True, args.brand, register_url)
     print("Private build configured:")
-    print(f"  hbbs host : {args.host}")
-    print(f"  hbbs key  : {'delivered by server on login' if not args.key else args.key + ' (preloaded)'}")
-    print(f"  API       : {api}")
-    print(f"  register  : {register_url}")
-    print(f"  relay     : {args.relay or args.host}")
-    print(f"  brand     : {args.brand or 'RustDesk'}")
+    print(f"  API      : {api}")
+    print(f"  register : {register_url}")
+    print(f"  brand    : {args.brand or 'RustDesk'}")
+    print("  hbbs / relay / key : delivered by the account API on login")
     print("\nNext: python build.py --flutter --no-drm   (then package/distribute)")
     return 0
 

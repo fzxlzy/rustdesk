@@ -1,4 +1,4 @@
-# 私有化部署方案：单服务器地址 + 登录下发公钥
+# 私有化部署方案：单个 API 地址 + 登录下发连接配置
 
 适用版本：客户端 `rustdesk` 1.5.5、服务端 `rustdesk-server` 1.1.17（含本项目新增的账号/地址簿 API）。
 
@@ -7,14 +7,14 @@
 | 目标 | 做法 |
 |---|---|
 | 账号、地址簿、设备登记、心跳全部走自建服务 | 服务端 `21114` 实现 Pro 的 API 契约（已完成） |
-| 不连官方 ID/中继服务器 | 客户端注入 `EXE_RENDEZVOUS_SERVER` + `OVERWRITE_SETTINGS`（已完成） |
+| 不连官方 ID/中继服务器 | 编译期只注入 `api-server`；私有构建在登录前不启动任何 rendezvous 连接（已完成） |
 | 不请求官方 API 与版本检查 | 删除 `admin.rustdesk.com` 回落、禁用 `check_software_update`（已完成） |
 | UI 不出现官方外链/Web 控制台入口 | 外链收敛为常量 + 私有构建下 no-op（已完成） |
-| **客户端只配置一个服务器地址** | 编译期只固化 `SERVER_HOST`，公钥由登录响应下发（本次） |
+| **客户端只固化一个 API 地址** | `private_config.rs` 只锁 `api-server`；hbbs/relay/key 全部由登录响应下发（本次） |
 | 组织成员零配置 | 安装后只需输账号密码（已完成） |
-| 服务端配置极简 | `rustdesk-utils init` 一条命令；Docker 无需设置 `KEY`（本次） |
+| 服务端配置极简 | `rustdesk-utils init` 一条命令；Docker 无需设置 `KEY` 或额外的下发地址 |
 
-**最终形态**：分发包里只有「组织服务器地址」这一个值；成员安装 → 账号密码登录 → 服务端在登录响应里把 hbbs 公钥交给客户端 → 客户端自动写入 `key` 选项并立即重连 → 地址簿显示本账号下所有登录过的机器 → 点击免密直连。全程没有「填 ID 服务器 / 复制 Key」的步骤，也没有任何到 `*.rustdesk.com` 的请求。
+**最终形态**：分发包里只有「组织 API 地址」这一个值；成员安装 → 账号密码登录 → 服务端在登录响应里把 hbbs 公钥、ID 服务器、中继服务器一起交给客户端 → 客户端一次写入三个选项并立即重连 → 地址簿显示本账号下所有登录过的机器 → 点击免密直连。全程没有「填 ID 服务器 / 复制 Key」的步骤，也没有任何到 `*.rustdesk.com` 的请求。之后换服务器、换密钥都只在服务端改，不用重新打包客户端。
 
 ## 2. 官方依赖盘点（改造前）
 
@@ -36,58 +36,64 @@
 不逐处硬删官方常量（diff 巨大、升级必冲突），而是**在少数收口点注入**：
 
 1. `src/private_config.rs`（唯一配置源）
-   - **唯一必填** `SERVER_HOST`；`API_SERVER`、`RELAY_SERVER` 可选；`SERVER_KEY` 默认空，仅离线/预登录预置时使用。
-   - `apply()` 写入 `config::OVERWRITE_SETTINGS`（`Config::get_option` 的最高优先级内存层，`is_option_can_save` 拒绝持久化同 key，设置界面改不动）与 `config::EXE_RENDEZVOUS_SERVER`（`Config::get_rendezvous_server(s)` 第一优先级）。
-   - 优先级高于 `RENDEZVOUS_SERVERS` 与 `RS_PUB_KEY`，**无需修改 `hbb_common` 子模块**，官方常量在私有构建下永不可达。
+   - **唯一必填** `SERVER_HOST`（API 主机）；`API_SERVER` 可选覆盖完整 API URL。
+   - `apply()` **只**把 `api-server` 写入 `config::OVERWRITE_SETTINGS`（`Config::get_option` 的最高优先级内存层，`is_option_can_save` 拒绝持久化同 key，设置界面改不动）。
+   - `custom-rendezvous-server` / `relay-server` / `key` **刻意不锁**：`OVERWRITE_SETTINGS` 里的 key 会被 `is_option_can_save` 拒绝落盘，锁了就写不进登录下发的值。`EXE_RENDEZVOUS_SERVER` 也留空，因为它优先于 `custom-rendezvous-server`。
    - `restore_p2p_defaults()` 写 `DEFAULT_LOCAL_SETTINGS`，把三个打洞开关默认恢复为 `Y`。
 2. `src/common.rs::global_init()` 最早调用 `private_config::apply()`，覆盖所有平台/进程类型。
-3. `src/common.rs::get_api_server_()` 末行增加私有构建显式守卫，回落改为空串。
-4. `src/common.rs::check_software_update()` 私有构建直接返回。
+3. `src/rendezvous_mediator.rs::start_all()`：私有构建下若 `custom-rendezvous-server` 为空则**不启动任何连接**，避免回落 `hbb_common` 的官方 `RENDEZVOUS_SERVERS`。登录写入该选项后 `CheckIfRestart` 调用 `restart()` 立即中断重试等待。
+4. `src/common.rs::get_api_server_()` 末行增加私有构建显式守卫，回落改为空串；`check_software_update()` 私有构建直接返回。
 5. `src/common.rs::get_key()` 私有构建下**不再回落 `RS_PUB_KEY`**：登录前没有 key 就返回空串，避免用官方公钥加密注册消息（自建 hbbs 解不开）。
-6. `src/ipc.rs::CheckIfRestart` 增加 `key` 监控：登录写入 key 后立即 `RendezvousMediator::restart()`，无需等待重连超时。
-7. `flutter/lib/private_config.dart` 集中品牌 URL 与 `applyPrivateServerKey()`；`common.dart` 新增 `launchExternal` / `launchExternalString`，私有构建下 no-op。
+6. `src/ipc.rs::CheckIfRestart` 增加 `key` 与 `relay-server` 监控（原本已有 `rendezvous_servers`）：登录写入后立即 `RendezvousMediator::restart()`。
+7. `flutter/lib/private_config.dart` 集中品牌 URL 与 `applyPrivateServerConfig()`；`common.dart` 新增 `launchExternal` / `launchExternalString`，私有构建下 no-op。
 8. `address_book.dart`、`peer_tab_page.dart`：私有构建下隐藏无用的 Web 控制台入口；`api_server_warning.dart` 保留明文 HTTP 警告，私有化部署同样必须使用 HTTPS。
+
+**无需修改 `hbb_common` 子模块**：官方常量在私有构建下不可达（登录前无连接，登录后由下发地址覆盖）。
 
 ## 4. 配置简化：只有一条命令
 
 ```
 python private_build.py --host rd.example.com
-# 可选：--brand "组织名" --api https://... --relay ...
-# 仅离线/预登录预置公钥时才用：--key <hbbs公钥>
+# 可选：--brand "组织名" --api https://...
 # 复位：python private_build.py --reset
 ```
 
 `--host` 是唯一必填项。脚本同步写入 `src/private_config.rs` 与 `flutter/lib/private_config.dart`，人不需要手动编辑任何配置。派生规则：
 
-- API 地址 = `http://<host>:21114`（`RENDEZVOUS_PORT - 2`），与客户端既有推导逻辑一致
-- 中继地址 = `<host>`
-- **公钥不进安装包**：由 `/api/login`（和 `/api/currentUser`）下发，客户端写入 `key` 选项
+- API 地址 = `http://<host>:21114`（`RENDEZVOUS_PORT - 2`），是**编译期唯一固化**的值
+- 注册页 = `<api>/register`
 - 品牌外链全部置空，`kBrandName` 换成组织名
+- **hbbs 地址、中继地址、公钥都不进安装包**：由 `/api/login`（和 `/api/currentUser`）下发
 
-服务端侧：`rustdesk-utils init [用户名] [密码]` 一条命令生成 `api_secret.key` 并创建首个账号（省略密码则生成随机密码只打印一次）；已有账号时自动跳过。Docker 部署**不需要设置 `KEY`**。
+服务端侧：`rustdesk-utils init [用户名] [密码]` 一条命令生成 `api_secret.key` 并创建首个账号（省略密码则生成随机密码只打印一次）；已有账号时自动跳过。Docker 部署**不需要设置 `KEY`**；下发的 hbbs/中继地址默认从 `RELAY`（即 `hbbs -r`）推导，通常无需任何额外配置。
 
-## 5. 登录下发公钥：完整链路
+## 5. 登录下发连接配置：完整链路
 
-这是本次改造的核心，替代原来「编译期把公钥写进客户端」：
+这是本次改造的核心，替代原来「编译期把服务器地址和公钥写进客户端」：
 
 ```
 客户端启动
-  └─ global_init → private_config::apply()  只注入 SERVER_HOST
-       ├─ API 地址 = http://<host>:21114
-       ├─ 无 key：get_key() 返回空串，不回落官方公钥；未登录时不注册到 hbbs
+  └─ global_init → private_config::apply()  只注入 api-server
+       ├─ API 地址 = http://<host>:21114（唯一固化值）
+       ├─ 无 custom-rendezvous-server → start_all() 不启动任何连接，不回落官方服务器
+       ├─ 无 key：get_key() 返回空串，不回落 RS_PUB_KEY
        └─ 用户在 UI 输入账号密码
             ↓ POST /api/login (username, password, id, uuid, deviceInfo)
 hbbs 侧 API (21114)
   ├─ bcrypt 校验账号 → 签发 JWT（30 天）
   ├─ register_api_device() 把本机 id/uuid 登记到该账号
-  └─ 响应: { access_token, type, user, key: <id_ed25519.pub 内容> }
+  └─ 响应额外字段（由 server_settings() 解析）:
+       { key: <id_ed25519.pub 内容>,
+         rendezvous_server: "rd.example.com",     ← custom-rendezvous-server
+         relay_server: "rd.example.com:21117" }    ← relay-server
             ↓
-Dart: LoginResponse.key → applyPrivateServerKey()
-  └─ bind.mainSetOption(key: 'key', value: key)
+Dart: LoginResponse → applyPrivateServerConfig()
+  └─ bind.mainSetOptions(json: {...})  一次写入三个选项
        ├─ IPC → 主进程 Config::set_options() 落盘
-       └─ ipc::CheckIfRestart 检测 key 变化 → RendezvousMediator::restart()
+       └─ ipc::CheckIfRestart 检测 rendezvous_servers / key / relay-server 变化
+            → RendezvousMediator::restart()（中断重试等待，立即重连）
             ↓
-客户端用新 key 加密注册到 hbbs；地址簿 /api/ab/peers 返回本账号全部设备
+客户端用新地址+新 key 注册到 hbbs；地址簿 /api/ab/peers 返回本账号全部设备
 ```
 
 关键实现点：
@@ -95,19 +101,20 @@ Dart: LoginResponse.key → applyPrivateServerKey()
 | 端 | 文件 | 作用 |
 |---|---|---|
 | 服务端 | `src/main.rs` | 复用 `RendezvousServer::get_server_sk()` 解析出 hbbs 实际使用的公钥，传给 `api::start()` |
-| 服务端 | `src/api.rs` | `ApiState.server_key`；`/api/login` 与 `/api/currentUser` 响应带 `key` |
-| 客户端 Dart | `common/hbbs/hbbs.dart` | `LoginResponse` 增加 `key` 字段（上游响应无此字段，忽略即可） |
-| 客户端 Dart | `private_config.dart` | `applyPrivateServerKey()` 通过已有 `mainSetOption` 桥接写入 `key` |
+| 服务端 | `src/api.rs` | `ApiState` 的 `server_key` / `rendezvous_server` / `relay_server`；`server_settings()` 从 `API_RENDEZVOUS_SERVER`、`API_RELAY_SERVER` 取值并回落到 `-r`/`RELAY`；`ok_with_server()` 合并到 `/api/login`、`/api/register`、`/api/currentUser` |
+| 服务端 | `docs/environment-variables.md`、`docker-compose.yml` | 两个可选环境变量与从 `RELAY` 推导的规则 |
+| 客户端 Dart | `common/hbbs/hbbs.dart` | `LoginResponse` 增加 `key` / `rendezvous_server` / `relay_server`（上游响应无这些字段，忽略即可） |
+| 客户端 Dart | `private_config.dart` | `applyPrivateServerConfig()` 用一次 `mainSetOptions` 写入三个选项 |
 | 客户端 Dart | `models/user_model.dart` | 登录成功与会话恢复（`refreshCurrentUser`）两处调用 |
-| 客户端 Rust | `src/common.rs` / `src/ipc.rs` | 不回落官方公钥；key 变化立即重连 |
+| 客户端 Rust | `private_config.rs` / `rendezvous_mediator.rs` / `common.rs` / `ipc.rs` | 只锁 `api-server`；登录前不连官方；不回落官方公钥；变化立即重连 |
 
 由此带来的性质：
 
-- **密钥轮换是纯服务端动作**：换掉 `id_ed25519` 后重启服务端，客户端在下次登录或会话刷新时自动拿到新公钥，无需重新打包/分发客户端。
-- **只有登录过的机器才在列表里，也才可被打洞/中继**：未登录时客户端没有正确公钥，hbbs 不接受其注册；这与「获取当前账号所登录的所有机器」的语义一致。
-- **公钥只发给已认证用户**：公钥本身不是秘密（用于加密而非认证），但由登录接口下发相当于把「准入凭证」纳入账号体系管理。
-- **会话恢复也下发**：token 持久化在本地时，客户端启动走 `/api/currentUser`，同样会刷新 key，因此 `SERVER_KEY` 预置并非必需。
-- 若确实设置了 `SERVER_KEY`，`OVERWRITE_SETTINGS` 会锁定该值，登录下发的新 key 无法覆盖；这仅适用于离线预置场景，正常部署请留空。
+- **换服务器 / 换密钥都是纯服务端动作**：改 `RELAY` 或 `API_RENDEZVOUS_SERVER` / `API_RELAY_SERVER`、替换 `id_ed25519`，重启服务端后客户端在下次登录或会话恢复时自动适配，无需重新打包/分发客户端。
+- **只有登录过的机器才在列表里，也才可被打洞/中继**：未登录时客户端既不连官方、也没有正确的 hbbs 地址和公钥，本机尚未注册；这与「获取当前账号所登录的所有机器」的语义一致。
+- **下发只发生在已认证接口**：`/api/login` 成功后、`/api/currentUser` 带有效 token 时，以及邀请码校验通过的 `/api/register`。公钥本身不是秘密（用于加密而非认证），但纳入账号体系管理更一致。
+- **会话恢复也下发**：token 持久化在本地时，客户端启动走 `/api/currentUser`，同样会刷新三个值，因此长期不重新登录的客户端也能跟上服务端变更。
+- 服务端 `Verify server` 的 HTTPS 冒烟测试已断言登录、会话恢复、注册三个响应中的 `key` / `rendezvous_server` / `relay_server`。
 
 ## 6. 部署步骤
 
@@ -129,6 +136,16 @@ hbbr
 ```
 
 `hbbs` 启动时会自动生成 `id_ed25519` / `id_ed25519.pub`（工作目录内），`main.rs` 把 `id_ed25519.pub` 的内容交给 API 用于下发。**不要给 `hbbs -k` 传公钥字符串**：`-k` 接受私钥（或 `KEY` 环境变量），留空/`-` 表示自动生成。若手动设置 `KEY`，必须给 `hbbs`、`hbbr` 填同一个私钥，且 API 会从 `get_arg("key")` 读到同样的值，保证下发一致。
+
+登录下发的两个地址由 `hbbs -r <host>:21117` 推导：`rendezvous_server` 取其 host 部分，`relay_server` 取完整值，因此上面的启动命令已足够。若 hbbs/hbbr 不在同一主机或不用默认端口，再显式指定：
+
+```bash
+API_RENDEZVOUS_SERVER=id.example.com:21116 \
+API_RELAY_SERVER=relay.example.com:21117 \
+hbbs -r relay.example.com:21117
+```
+
+不设置任何一项时两个字段为空，客户端保持已有的值（首次登录仍建议至少配置 `RELAY`）。
 
 Docker 方式：
 
@@ -162,7 +179,7 @@ python build.py --flutter --no-drm
 | `Build client - macOS` | macos-14 | `rustdesk-macos-arm64.zip` |
 | `Build client - Android` | ubuntu-22.04 | `rustdesk-android-arm64.apk`（单 arm64 架构） |
 
-四条工作流共用三个手动输入：`server_host`（必填，本次编译注入的私有服务器地址）、`brand`（可选）、`tag`（可选，留空自动发布到 `private-latest`）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**，因此不同系统、不同环境可以各自填不同地址。产物同时上传为 artifact，并用 `softprops/action-gh-release` **自动发布 Release**：`tag` 留空时发布/更新 `private-latest`（标记为 prerelease），四个平台依次跑完即把各自安装包汇集到同一个版本；需要正式版本号时填 `tag`（如 `v1.5.5-private.1`），发布为非 prerelease 的独立版本。
+四条工作流共用三个手动输入：`server_host`（必填，本次编译注入的唯一固化值 —— API 地址；hbbs/relay/key 仍由登录下发）、`brand`（可选）、`tag`（可选，留空自动发布到 `private-latest`）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**，因此不同系统、不同环境可以各自填不同地址。产物同时上传为 artifact，并用 `softprops/action-gh-release` **自动发布 Release**：`tag` 留空时发布/更新 `private-latest`（标记为 prerelease），四个平台依次跑完即把各自安装包汇集到同一个版本；需要正式版本号时填 `tag`（如 `v1.5.5-private.1`），发布为非 prerelease 的独立版本。
 
 日常仍然只看 `Verify client` 与服务端 `Verify server`；这四条只在需要出安装包时手动触发，可单独禁用。首次使用建议先跑通 Linux 一条，再逐个启用其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
 
@@ -192,36 +209,36 @@ Docker 部署时用 `docker exec -w /data hbbs rustdesk-utils adduser ...`（`ru
 
 私有构建（`kPrivateBuild = true`）下，首页左栏**不再显示本机 ID、一次性密码和「Your Desktop」提示**，设置入口单独保留；启动即弹出登录框，未登录时不能关闭，会话失效或登出会自动再次弹出。右侧「输入远程 ID」连接框保留，用于地址簿之外的直连。
 
-注意：**隐藏的是展示，不是 ID 本身**。客户端在编译期就固化了 `custom-rendezvous-server` / `relay-server` / `api-server`（由 `SERVER_HOST` 推导），所以未登录时本机已经向 hbbs 注册并持有 ID；登录响应里下发的只有 hbbs 公钥 `key`（写入 `key` 选项，触发 rendezvous 重连）。地址簿 `/api/ab/peers` 返回的 `id` 正是这个 RustDesk ID，点击连接时用它寻址，因此 ID 不能从协议层删除 —— 去掉 UI 不影响被控，也不影响同账号设备的免密直连。
+注意：**隐藏的是展示，不是 ID 本身**。客户端编译期只固化 `api-server`；登录成功后才写入 `custom-rendezvous-server` / `relay-server` / `key` 并向 hbbs 注册、持有 ID，所以「登录即入口」与「登录后下发」正好衔接：未登录时不产生 ID 展示，登录后由地址簿接管。地址簿 `/api/ab/peers` 返回的 `id` 正是这个 RustDesk ID，点击连接时用它寻址，因此 ID 不能从协议层删除 —— 去掉 UI 不影响被控，也不影响同账号设备的免密直连。
 
 ## 7. 验证清单
 
-- 客户端「设置 → 网络」里的 ID 服务器显示为组织地址且改不动（被 `OVERWRITE_SETTINGS` 锁定）；**登录前 Key 为空**。
-- 抓包确认没有 `rustdesk.com` / `admin.rustdesk.com` / `api.rustdesk.com` 的 DNS 或连接。
-- 用账号登录后「设置 → 网络」的 Key 自动变成 `id_ed25519.pub` 的内容；服务端日志出现 `Account API listening on 0.0.0.0:21114` 与 `Private build active: ..., key=delivered by account API on login`。
+- 「设置 → 网络」里只有 API 地址被锁定（编译期 `OVERWRITE_SETTINGS`）；**登录前 ID 服务器、中继、Key 均为空**，且不会回落官方常量。
+- 抓包确认没有 `rustdesk.com` / `admin.rustdesk.com` / `api.rustdesk.com` / `rs-ny.rustdesk.com` 的 DNS 或连接；登录前主机未与任何 hbbs 建连。
+- 用账号登录后「设置 → 网络」的 ID 服务器、中继、Key 自动变为服务端下发值，Key 等于 `id_ed25519.pub`；服务端日志出现 `Private build active: api=..., hbbs/relay/key delivered on login` 与 `API will deliver rendezvous=..., relay=... on login`。
 - 登录后地址簿出现该账号下所有登录过的机器；点击可免密直连（首次连接勾「记住密码」后回写 hash）。
-- 轮换测试：备份后替换 `id_ed25519`、重启服务端与客户端，重新登录（或触发 `/api/currentUser`）后 Key 自动更新，仍能连接。
-- 未登录状态下抓包/看日志，确认客户端不会用官方公钥向 hbbs 注册成功。
+- 轮换测试：备份后替换 `id_ed25519`，或改 `RELAY` / `API_RENDEZVOUS_SERVER` / `API_RELAY_SERVER` 并重启服务端，重新登录（或触发 `/api/currentUser`）后三个选项自动更新，仍能连接，客户端无需重新打包。
 
 ## 8. 已知限制与可选彻底清理
 
-1. **编译验证交给 GitHub Actions**：本机 `cargo check` 在 SMB 共享 + Rust 1.101 上 rustc 稳定崩溃（`0xc0000005`），Flutter/Dart 工具链也不可用。两个仓库均已新增 `.github/workflows/verify.yml`；服务端流水线会在 Linux 上执行 `cargo check`、测试、构建，并启动真实 hbbs/hbbr，通过自签名 HTTPS 验证健康检查、登录下发 key、设备列表、会话恢复、登出失效和登录限速。工作流已通过 actionlint，但需推送到 GitHub 后以实际运行结果为准。
+1. **编译验证交给 GitHub Actions**：本机 `cargo check` 在 SMB 共享 + Rust 1.101 上 rustc 稳定崩溃（`0xc0000005`），Flutter/Dart 工具链也不可用。两个仓库均已新增 `.github/workflows/verify.yml`；服务端流水线会在 Linux 上执行 `cargo check`、测试、构建，并启动真实 hbbs/hbbr，通过自签名 HTTPS 验证健康检查、登录下发 key/rendezvous/relay、设备列表、会话恢复、注册渠道、登出失效和登录限速。工作流已通过 actionlint，但需推送到 GitHub 后以实际运行结果为准。
 2. **子模块常量仍在二进制里**：`RENDEZVOUS_SERVERS` / `RS_PUB_KEY` 未修改（两仓库 pin 的 `hbb_common` 版本不同，改子模块需要维护 fork）。私有构建下它们不可达；若要求源码级零残留，可在自己的 `hbb_common` fork 中把这两个常量改为组织地址/公钥，不影响本方案的收口逻辑。
 3. **文案残留**：`src/lang/*.rs` 与 `src/ui/*.tis`（已废弃 Sciter UI）里仍有官方文档 URL 文案，Flutter 构建下不会展示，也未清理以免制造大 diff。
 4. **更新入口 UI**：`desktop_home_page.dart` 的更新卡片依赖 `updateUrl` 非空，私有构建下 `check_software_update` 被禁后为空，因此不会显示；「关于」页的品牌文字会显示为 `kBrandName`，但标题 `translate('About RustDesk')` 未改（翻译键），如介意可一并替换。
 5. **HTTPS 配置**：API 已支持 `API_TLS_CERT` / `API_TLS_KEY` 直接启用 TLS。客户端用 `private_build.py --api https://...` 指定；自签名证书仅用于测试，生产证书必须被客户端操作系统信任。未配置证书时仍会回落到明文 HTTP，并显示安全警告，因此仅限隔离测试。
-6. **登录前的短暂窗口**：客户端启动到登录成功之间没有公钥，hbbs 会拒绝其注册，日志里可能出现若干注册失败记录；`CheckIfRestart` 保证登录拿到 key 后立即重连，无需重启客户端。
+6. **登录前的短暂窗口**：客户端启动到登录成功之间既没有 hbbs 地址也没有公钥，`rendezvous_mediator::start_all` 在私有构建下直接跳过连接（不会回落到官方服务器、也不会产生注册失败日志）；`CheckIfRestart` 保证登录写入三个选项后立即重连，无需重启客户端。
 7. 工作区还有 45 个「仅权限位变化」的未提交文件（Linux→Windows/SMB 导致），与本次改造无关，提交时不要带进去；建议 `git config core.filemode false`。
 
 ## 9. 升级维护
 
 改动集中在 3 个新文件 + 若干既有文件的小改动，合并上游版本时只需关注：
 
-- `src/private_config.rs` 的 `apply()` 是否仍能拿到 `OVERWRITE_SETTINGS` / `EXE_RENDEZVOUS_SERVER`
+- `src/private_config.rs` 的 `apply()` 是否仍能拿到 `OVERWRITE_SETTINGS`，且只锁 `api-server`
+- `src/rendezvous_mediator.rs::start_all` 中「私有构建且无 custom-rendezvous-server 则不启动连接」的守卫
 - `src/common.rs` 的 `global_init` / `get_api_server_` / `check_software_update` / `get_key` 四个收口点
-- `src/ipc.rs::CheckIfRestart` 的 `key` 监控是否被上游重构掉
-- `src/api.rs` 的 `login` / `current_user` 中 `key` 字段，及 `main.rs` 传给 `api::start` 的公钥来源
-- `flutter/lib/models/user_model.dart` 两处 `applyPrivateServerKey` 调用，及 `hbbs.dart` 的 `LoginResponse.key`
+- `src/ipc.rs::CheckIfRestart` 的 `rendezvous_servers` / `key` / `relay_server` 监控是否被上游重构掉
+- 服务端 `src/api.rs` 的 `server_settings()` / `ok_with_server()` 与 `ApiState` 三个下发字段；`main.rs` 传给 `api::start` 的公钥来源
+- `flutter/lib/models/user_model.dart` 两处 `applyPrivateServerConfig` 调用，及 `hbbs.dart` 的 `LoginResponse` 三个字段
 - `launchExternal*` 包装是否覆盖新增的 `launchUrl*` 调用（新增外链需人工补一次）
 
 建议每次 rebase 后跑一遍 `grep -rn 'rustdesk\.com' flutter/lib src/common.rs src/private_config.rs` 核对残留。

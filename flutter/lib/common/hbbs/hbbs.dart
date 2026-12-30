@@ -183,9 +183,11 @@ class LoginResponse {
   String? tfa_type;
   String? secret;
   UserPayload? user;
-  /// hbbs public key delivered by a self-hosted account API. Upstream servers
-  /// do not send it; the client ignores a missing/empty value.
+  /// Self-hosted account API delivers the whole connection config on login;
+  /// upstream servers do not send these, and missing/empty values are ignored.
   String? key;
+  String? rendezvous_server;
+  String? relay_server;
 
   LoginResponse(
       {this.access_token,
@@ -193,7 +195,9 @@ class LoginResponse {
       this.tfa_type,
       this.secret,
       this.user,
-      this.key});
+      this.key,
+      this.rendezvous_server,
+      this.relay_server});
 
   LoginResponse.fromJson(Map<String, dynamic> json) {
     access_token = json['access_token'];
@@ -202,6 +206,8 @@ class LoginResponse {
     secret = json['secret'];
     user = json['user'] != null ? UserPayload.fromJson(json['user']) : null;
     key = json['key'];
+    rendezvous_server = json['rendezvous_server'];
+    relay_server = json['relay_server'];
   }
 }
 

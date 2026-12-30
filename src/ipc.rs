@@ -845,6 +845,7 @@ pub struct CheckIfRestart {
     allow_insecure_tls_fallback: String,
     api_server: String,
     key: String,
+    relay_server: String,
 }
 
 impl CheckIfRestart {
@@ -861,6 +862,7 @@ impl CheckIfRestart {
             ),
             api_server: Config::get_option("api-server"),
             key: Config::get_option("key"),
+            relay_server: Config::get_option("relay-server"),
         }
     }
 }
@@ -877,10 +879,11 @@ impl Drop for CheckIfRestart {
             || self.ws != Config::get_option(OPTION_ALLOW_WEBSOCKET)
             || self.disable_udp != Config::get_option(keys::OPTION_DISABLE_UDP)
             || self.api_server != Config::get_option("api-server")
-            // A key delivered by the account API on login must take effect
-            // immediately: restart the mediator so it reconnects encrypted
-            // instead of waiting for the next retry interval.
+            // The key / relay host delivered by the account API on login must
+            // take effect immediately: restart the mediator so it reconnects
+            // encrypted instead of waiting for the next retry interval.
             || self.key != Config::get_option("key")
+            || self.relay_server != Config::get_option("relay-server")
         {
             if allow_insecure_tls_fallback_changed {
                 hbb_common::tls::reset_tls_cache();

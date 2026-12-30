@@ -5,22 +5,31 @@
 //! no official RustDesk endpoints.
 //!
 //! Only ONE value has to be filled in before building:
-//!   - `SERVER_HOST`: the hbbs host (domain or IP)
+//!   - `SERVER_HOST`: the API server host (domain or IP)
 //!
-//! The public key is not part of the build anymore. The account API (running
-//! beside hbbs on `RENDEZVOUS_PORT - 2`) returns it in `/api/login` and
-//! `/api/currentUser`, and the Flutter side applies it to the `key` option.
-//! That makes key rotation a server-side-only operation: no client rebuild,
-//! no key copied into installers, no key typed by users.
+//! Everything about the actual connection is delivered by the account API
+//! after login (`/api/login`, and `/api/currentUser` on session restore):
+//!   - `key`                      -> `key`
+//!   - `rendezvous_server`        -> `custom-rendezvous-server`
+//!   - `relay_server`             -> `relay-server`
 //!
-//! Everything else is derived: the API server is `http://<host>:21114`,
-//! the relay server is the same host.
+//! The Flutter side writes these into the service config via `mainSetOption`;
+//! `CheckIfRestart` then restarts the rendezvous mediator so they take effect
+//! immediately. That makes key rotation and moving hbbs/hbbr a server-side
+//! only operation: no client rebuild, no addresses baked into installers.
 //!
-//! The values are injected at runtime into `config::OVERWRITE_SETTINGS` (the
-//! highest-priority, in-memory layer of `Config::get_option`) and
-//! `config::EXE_RENDEZVOUS_SERVER` (the highest-priority rendezvous source).
-//! Nothing is written to the user's config file, and the settings are locked
-//! by `is_option_can_save`, so they cannot be changed from the settings UI.
+//! Therefore the ONLY thing locked at build time is `api-server`, so the
+//! client knows where to log in. It is injected into
+//! `config::OVERWRITE_SETTINGS` (the highest-priority, in-memory layer of
+//! `Config::get_option`). Nothing is written to the user's config file.
+//!
+//! `custom-rendezvous-server`, `relay-server` and `key` are deliberately NOT
+//! in `OVERWRITE_SETTINGS`: `is_option_can_save` refuses to persist any key
+//! present there, which would block the login-delivered values. Likewise
+//! `EXE_RENDEZVOUS_SERVER` is left empty because it outranks
+//! `custom-rendezvous-server`. Until login, `RendezvousMediator::start_all`
+//! sees no rendezvous host in a private build and starts no connection at
+//! all, so the built-in official server is never contacted.
 //!
 //! Note: option names are written as literals on purpose. The client and the
 //! server pin different revisions of the `hbb_common` submodule, so relying on
@@ -28,25 +37,25 @@
 
 use hbb_common::log;
 
-/// hbbs host. Leaving this empty disables the private build (upstream behavior).
+/// hbbs/API host. Leaving this empty disables the private build (upstream behavior).
 pub const SERVER_HOST: &str = "";
 
-/// Optional preloaded hbbs public key. Leave empty (recommended): the key is
-/// delivered by the account API after login. Setting this locks the key at
-/// build time via `OVERWRITE_SETTINGS` and prevents login-time delivery from
-/// updating it, so it is only useful for offline / pre-login setups.
-pub const SERVER_KEY: &str = "";
-
-/// Optional API base URL. Empty means auto-derive `http://<host>:21114`.
+/// Optional API base URL override. Empty means derive `http://<host>:21114`.
 /// Set this only when the API is behind a TLS reverse proxy or a non-default port.
 pub const API_SERVER: &str = "";
-
-/// Optional relay host. Empty means use `SERVER_HOST`.
-pub const RELAY_SERVER: &str = "";
 
 #[inline]
 pub fn is_private_build() -> bool {
     !SERVER_HOST.is_empty()
+}
+
+/// The API base URL the client must know before it can log in.
+pub fn api_server() -> String {
+    if !API_SERVER.is_empty() {
+        API_SERVER.to_owned()
+    } else {
+        format!("http://{}:21114", SERVER_HOST)
+    }
 }
 
 /// Restore P2P capabilities that upstream disables for non-official servers.
@@ -77,46 +86,26 @@ pub fn apply() {
         return;
     }
 
-    let relay = if RELAY_SERVER.is_empty() {
-        SERVER_HOST
-    } else {
-        RELAY_SERVER
-    };
-
-    // OVERWRITE_SETTINGS outranks the on-disk config and DEFAULT_SETTINGS.
-    // `is_option_can_save` refuses to persist a key present here, so the
-    // network settings become effectively read-only.
+    // The API address is the only build-time setting. OVERWRITE_SETTINGS
+    // outranks the on-disk config and DEFAULT_SETTINGS; `is_option_can_save`
+    // refuses to persist a key present here, so it is effectively read-only.
+    // All other endpoints stay writable on purpose: they arrive on login.
     if let Ok(mut overwrite) = hbb_common::config::OVERWRITE_SETTINGS.write() {
-        overwrite.insert("custom-rendezvous-server".to_owned(), SERVER_HOST.to_owned());
-        if !API_SERVER.is_empty() {
-            overwrite.insert("api-server".to_owned(), API_SERVER.to_owned());
-        }
-        overwrite.insert("relay-server".to_owned(), relay.to_owned());
-        if !SERVER_KEY.is_empty() {
-            overwrite.insert("key".to_owned(), SERVER_KEY.to_owned());
-        }
+        overwrite.insert("api-server".to_owned(), api_server());
     }
 
-    // EXE_RENDEZVOUS_SERVER is the first source in Config::get_rendezvous_server
-    // and Config::get_rendezvous_servers, so the built-in rs-ny.rustdesk.com
-    // constant can never be reached in a private build.
+    // EXE_RENDEZVOUS_SERVER is the first source in Config::get_rendezvous_server,
+    // so leaving it empty is required for a login-delivered
+    // `custom-rendezvous-server` to win. `RendezvousMediator::start_all` skips
+    // connecting entirely while that option is empty in a private build, so
+    // the built-in official rendezvous server is never reached either.
     if let Ok(mut exe_server) = hbb_common::config::EXE_RENDEZVOUS_SERVER.write() {
-        *exe_server = SERVER_HOST.to_owned();
+        exe_server.clear();
     }
 
     restore_p2p_defaults();
     log::info!(
-        "Private build active: rendezvous={}, api={}, key={}",
-        SERVER_HOST,
-        if API_SERVER.is_empty() {
-            "auto (host:21114)"
-        } else {
-            API_SERVER
-        },
-        if SERVER_KEY.is_empty() {
-            "delivered by account API on login"
-        } else {
-            "preloaded"
-        }
+        "Private build active: api={}, hbbs/relay/key delivered on login",
+        api_server()
     );
 }

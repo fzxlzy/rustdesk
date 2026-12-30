@@ -9,6 +9,7 @@
 /// an empty URL into a no-op.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -42,15 +43,30 @@ Future<void> launchPrivateRegisterPage() async {
   }
 }
 
-/// Applies the hbbs public key delivered by the self-hosted account API in
-/// `/api/login` and `/api/currentUser`.
+/// Applies the connection config delivered by the self-hosted account API in
+/// `/api/login` and `/api/currentUser`: the hbbs public key, the rendezvous
+/// (ID) server and the relay server.
 ///
-/// This is what makes "configure one server address, get the key on login"
-/// possible: the installer contains no key, only `SERVER_HOST`. Writing the
-/// option through the Rust bridge persists it in the service config and makes
-/// the rendezvous mediator reconnect with the new key immediately.
-/// Upstream/official responses have no `key`, so this is a no-op there.
-void applyPrivateServerKey(String? key) {
-  if (!kPrivateBuild || key == null || key.isEmpty) return;
-  unawaited(bind.mainSetOption(key: 'key', value: key));
+/// This is what makes "compile in only the API address, get everything else on
+/// login" possible: the installer contains no key and no hbbs/hbbr addresses.
+/// All three options are written in one `mainSetOptions` call so the Rust side
+/// builds a single `CheckIfRestart` and restarts the rendezvous mediator once,
+/// with every new value already in place. Upstream/official responses have none
+/// of these fields, so this is a no-op there.
+void applyPrivateServerConfig({
+  String? key,
+  String? rendezvousServer,
+  String? relayServer,
+}) {
+  if (!kPrivateBuild) return;
+  final options = <String, String>{};
+  if (key != null && key.isNotEmpty) options['key'] = key;
+  if (rendezvousServer != null && rendezvousServer.isNotEmpty) {
+    options['custom-rendezvous-server'] = rendezvousServer;
+  }
+  if (relayServer != null && relayServer.isNotEmpty) {
+    options['relay-server'] = relayServer;
+  }
+  if (options.isEmpty) return;
+  unawaited(bind.mainSetOptions(json: jsonEncode(options)));
 }

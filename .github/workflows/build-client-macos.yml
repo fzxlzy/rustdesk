@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       server_host:
-        description: "hbbs host baked into this installer, e.g. rd.example.com"
+        description: "API server host baked into this installer, e.g. rd.example.com (hbbs/relay/key are delivered on login)"
         required: true
         type: string
       brand:

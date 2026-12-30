@@ -2,8 +2,9 @@ name: Build client
 
 # Single installer entry point. Pick the platforms you want in "Run workflow";
 # every selected platform is built in parallel from the same private server
-# configuration, then all installers are published to one Release (private-latest
-# by default, or the tag supplied in the form).
+# configuration, then all installers are published to one Release. Leaving the
+# tag empty auto-increments the latest vX.Y.Z release (v1.0.0 -> v1.0.1);
+# supplying a tag in the form overrides it.
 
 on:
   workflow_dispatch:
@@ -38,7 +39,7 @@ on:
         default: ""
         type: string
       tag:
-        description: "Optional release tag; leave empty to auto-publish to private-latest"
+        description: "Optional release tag; leave empty to auto-increment the latest vX.Y.Z release (e.g. v1.0.1)"
         required: false
         default: ""
         type: string
@@ -448,12 +449,40 @@ jobs:
       - name: Resolve release tag
         id: release-tag
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
-          if [ -z "$TAG" ]; then
-            TAG="private-latest"
+          set -euo pipefail
+          PRERELEASE=false
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            if [ "$TAG" = "private-latest" ]; then
+              PRERELEASE=true
+            fi
+          else
+            # Bump the patch of the highest published vX.Y.Z release tag.
+            # Numeric sort avoids mistakes like v1.0.9 ranking above v1.0.10.
+            TAGS=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" \
+              --jq '.[].tag_name' 2>/dev/null || true)
+            LATEST=$(printf '%s\n' "$TAGS" \
+              | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sed 's/^v//' \
+              | sort -t. -k1,1n -k2,2n -k3,3n \
+              | tail -n 1 || true)
+            if [ -z "$LATEST" ]; then
+              TAG="v1.0.0"
+            else
+              MAJOR=${LATEST%%.*}
+              REST=${LATEST#*.}
+              MINOR=${REST%%.*}
+              PATCH=${REST##*.}
+              TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Publishing as $TAG (prerelease=$PRERELEASE)"
           ls -lh dist
 
       - name: Publish GitHub Release
@@ -461,5 +490,5 @@ jobs:
         with:
           tag_name: ${{ steps.release-tag.outputs.tag }}
           name: ${{ steps.release-tag.outputs.tag }}
-          prerelease: ${{ inputs.tag == '' }}
+          prerelease: ${{ steps.release-tag.outputs.prerelease == 'true' }}
           files: dist/*

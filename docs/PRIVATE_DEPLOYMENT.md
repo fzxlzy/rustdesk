@@ -181,7 +181,9 @@ python build.py --flutter --no-drm
 | `build_macos` | macos-14 | `rustdesk-macos-arm64.zip` |
 | `build_android` | ubuntu-22.04 | `rustdesk-android-arm64.apk`（单 arm64 架构） |
 
-其余输入：`server_host`（必填，本次编译注入的唯一固化值 —— API 地址；hbbs/relay/key 仍由登录下发）、`brand`（可选）、`tag`（可选，留空自动发布到 `private-latest`）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**。一次 dispatch 只生成一次 bridge，选中的平台并行构建；最后有一个 `publish` job 汇总所有安装包，用 `softprops/action-gh-release` **一次性发布 Release**（避免并行 job 抢建同名 Release）：`tag` 留空时发布/更新 `private-latest`（prerelease），需要正式版本号时填 `tag`（如 `v1.5.5-private.1`）。各平台产物同时也上传为 artifact。
+其余输入：`server_host`（必填，本次编译注入的唯一固化值 —— API 地址；hbbs/relay/key 仍由登录下发）、`brand`（可选，只影响移动端设置页「关于」里的品牌文字，不改应用名/窗口标题/桌面 UI）、`tag`（可选）。**配置在编译前由 `private_build.py --host` 注入到 runner 工作区，不需要改仓库源码**。一次 dispatch 只生成一次 bridge，选中的平台并行构建；最后有一个 `publish` job 汇总所有安装包，用 `softprops/action-gh-release` **一次性发布 Release**（避免并行 job 抢建同名 Release）。各平台产物同时也上传为 artifact。
+
+`tag` 留空时会自动递增版本号：`Resolve release tag` 步骤用 `gh api` 读取已发布 Release 的所有 `vX.Y.Z` tag，按数值排序取最大的并把 patch +1（`v1.0.0` → `v1.0.1`，避免 `v1.0.9` 与 `v1.0.10` 的字典序问题）；仓库还没有任何语义版本 Release 时从 `v1.0.0` 开始，发布为正式版（非 prerelease）。需要指定版本时手填 `tag` 覆盖，填 `private-latest` 则沿用旧的滚动预发布行为。GitHub 的 `workflow_dispatch` 表单 `default` 只能是静态值、无法调用 API 预填，所以把「自动 +1」放在运行时计算，效果等同且无需人工输入。
 
 日常只看 `Verify client` 与服务端 `Verify server`；`Build client` 只在需要出安装包时手动运行。首次使用建议只勾 `build_linux` 跑通，再逐个加入其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
 

@@ -166,6 +166,28 @@ python build.py --flutter --no-drm
 
 日常仍然只看 `Verify client` 与服务端 `Verify server`；这四条只在需要出安装包时手动触发，可单独禁用。首次使用建议先跑通 Linux 一条，再逐个启用其余平台（各平台的 SDK/vcpkg triplet 不同，需要按 Actions 实际日志微调）。
 
+### 6.4 创建账户渠道
+
+私有构建下登录框会多出「创建账号」入口（`private_config.dart` 的 `kRegisterUrl`，由 `private_build.py --host` / `--api` 推导为 `<api>/register`）。它打开的是**自己服务器**上的注册页，不受私有构建「禁止外链」的限制。
+
+服务端需要设置邀请码才会开放注册，默认关闭：
+
+```bash
+# hbbs 环境变量（docker-compose.yml 里也有注释示例）
+API_REGISTER_TOKEN=join-my-org
+```
+
+成员访问 `https://rd.example.com:21114/register`，填写用户名、密码（≥8 位）、确认密码和邀请码即可开户，创建的是普通账号（`is_admin = false`）。也可以直接在客户端登录框点「创建账号」跳转。另有两条管理侧渠道：
+
+```bash
+rustdesk-utils adduser alice '强密码'   # 创建
+rustdesk-utils listusers                # 查看
+rustdesk-utils passwd alice '新密码'    # 改密
+rustdesk-utils init [用户名] [密码]     # 首次部署一次性初始化
+```
+
+Docker 部署时用 `docker exec -w /data hbbs rustdesk-utils adduser ...`（`rustdesk-utils` 读 `DB_URL`，需与 hbbs 指向同一个 `/data` 数据库）。注册接口按来源 IP 限速（5 次失败 / 5 分钟），校验用户名格式、密码长度与重名；删除或轮换 `API_REGISTER_TOKEN` 即关闭渠道。服务端的 `Verify server` 工作流已把这个渠道纳入 HTTPS 冒烟测试。
+
 ## 7. 验证清单
 
 - 客户端「设置 → 网络」里的 ID 服务器显示为组织地址且改不动（被 `OVERWRITE_SETTINGS` 锁定）；**登录前 Key 为空**。

@@ -70,10 +70,11 @@ def configure_rust(host: str, key: str, api: str, relay: str) -> None:
     RUST_CFG.write_text(text, encoding="utf-8", newline="\n")
 
 
-def configure_dart(private: bool, brand: str) -> None:
+def configure_dart(private: bool, brand: str, register_url: str) -> None:
     text = DART_CFG.read_text(encoding="utf-8")
     text = replace_const(text, "kPrivateBuild", "true" if private else "false", "bool")
     text = replace_const(text, "kBrandName", brand or "RustDesk")
+    text = replace_const(text, "kRegisterUrl", register_url if private else "")
     for name, official in OFFICIAL_URLS.items():
         text = replace_const(text, name, "" if private else official)
     DART_CFG.write_text(text, encoding="utf-8", newline="\n")
@@ -91,21 +92,24 @@ def main() -> int:
 
     if args.reset:
         configure_rust("", "", "", "")
-        configure_dart(False, "")
+        configure_dart(False, "", "")
         print("Reset to upstream (official) behavior.")
         return 0
     if not args.host:
         p.error("--host is required (or use --reset)")
 
+    api = args.api or f"http://{args.host}:21114"
+    register_url = api.rstrip("/") + "/register"
     configure_rust(args.host, args.key, args.api, args.relay)
-    configure_dart(True, args.brand)
+    configure_dart(True, args.brand, register_url)
     print("Private build configured:")
     print(f"  hbbs host : {args.host}")
     print(f"  hbbs key  : {'delivered by server on login' if not args.key else args.key + ' (preloaded)'}")
-    print(f"  API       : {args.api or 'http://' + args.host + ':21114 (auto)'}")
+    print(f"  API       : {api}")
+    print(f"  register  : {register_url}")
     print(f"  relay     : {args.relay or args.host}")
     print(f"  brand     : {args.brand or 'RustDesk'}")
-    print("\nNext: python build.py --flutter --release   (then package/distribute)")
+    print("\nNext: python build.py --flutter --no-drm   (then package/distribute)")
     return 0
 
 

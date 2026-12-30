@@ -10,6 +10,8 @@
 
 import 'dart:async';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import 'models/platform_model.dart';
 
 const bool kPrivateBuild = false;
@@ -23,6 +25,22 @@ const String kPrivacyUrl = 'https://rustdesk.com/privacy.html';
 const String kDownloadUrl = 'https://rustdesk.com/download';
 const String kPricingUrl = 'https://rustdesk.com/pricing';
 const String kDocsLinuxUrl = 'https://rustdesk.com/docs/en/client/linux/';
+
+/// Self-hosted sign-up page served by the account API at `/register`.
+/// Injected by `private_build.py` from --host / --api; empty when not private.
+const String kRegisterUrl = '';
+
+/// Open our own sign-up page. `launchExternal` in common.dart is a no-op in
+/// private builds, but this URL is fixed at build time and always points at
+/// the organization's own server, so it needs a dedicated launcher.
+Future<void> launchPrivateRegisterPage() async {
+  if (!kPrivateBuild || kRegisterUrl.isEmpty) return;
+  final uri = Uri.tryParse(kRegisterUrl);
+  if (uri == null) return;
+  if (await canLaunchUrl(uri)) {
+    await launchUrl(uri);
+  }
+}
 
 /// Applies the hbbs public key delivered by the self-hosted account API in
 /// `/api/login` and `/api/currentUser`.

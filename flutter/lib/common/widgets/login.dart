@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../common.dart';
 import '../../consts.dart';
+import '../../private_config.dart';
 import './dialog.dart';
 import './oidc_auth_status.dart';
 
@@ -692,6 +693,11 @@ class LoginWidgetUserPass extends StatelessWidget {
                     )),
               ),
             ])),
+            if (kPrivateBuild && kRegisterUrl.isNotEmpty)
+              TextButton(
+                onPressed: launchPrivateRegisterPage,
+                child: Text(translate('Create account')),
+              ),
           ],
         ));
   }

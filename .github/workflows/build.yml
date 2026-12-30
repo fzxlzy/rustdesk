@@ -325,9 +325,21 @@ jobs:
         run: python3 private_build.py --host "${{ inputs.server_host }}" --brand "${{ inputs.brand }}"
 
       - name: Install native dependencies
+        # Match the upstream Android build dependencies. hwcodec's build script
+        # cross-compiles C++ with the host clang/bindgen: without the multilib
+        # and glibc dev packages it finds /usr/include/stdint.h but not the
+        # matching bits/libc-header-start.h. openjdk-17-jdk-headless also
+        # provides the JAVA_HOME path used by the APK build step below.
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake curl libclang-dev nasm pkg-config unzip
+          sudo apt-get install -y \
+            clang cmake curl gcc-multilib git g++ g++-multilib \
+            libayatana-appindicator3-dev libasound2-dev libc6-dev libclang-dev \
+            libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpulse-dev libva-dev \
+            libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxdo-dev libxfixes-dev llvm-dev nasm ninja-build \
+            openjdk-17-jdk-headless pkg-config tree wget unzip
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1

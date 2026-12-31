@@ -124,8 +124,8 @@ Dart: LoginResponse → applyPrivateServerConfig()
 # 1. 编译（在 Linux 上；SMB 共享上需 CARGO_TARGET_DIR 指向本地磁盘）
 cargo build --release
 
-# 2. 一条命令初始化
-rustdesk-utils init admin '强密码'
+# 2. 一条命令初始化（rustdesk-utils 是编译产物，不在 PATH，需带路径）
+./target/release/rustdesk-utils init admin '强密码'
 
 # 3. 启动（API 自动在 PORT-2 = 21114 上随 hbbs 拉起）
 # 生产环境使用受客户端信任的证书；不要在生产中关闭证书校验。
@@ -151,13 +151,16 @@ Docker 方式：
 
 ```
 # 把 release 的 hbbs / hbbr / rustdesk-utils 复制到 docker/rootfs/usr/bin/
-docker build -f docker/Dockerfile -t rustdesk-server-private:local .
+# Dockerfile 里是 COPY rootfs /，所以构建上下文必须是 docker/ 目录
+docker build -f docker/Dockerfile -t rustdesk-server-private:local docker
 docker compose up -d
-docker compose exec hbbs rustdesk-utils init admin '强密码'
+docker compose exec -w /data hbbs rustdesk-utils init admin '强密码'
 # KEY 留空即可，公私钥由 /data 卷自动生成并持久化
 ```
 
-`docker-compose.yml` 已改为本地镜像、加入 `21114` 映射、数据卷 `./data:/data`（与 Dockerfile 的 `WORKDIR /data`、s6 脚本的 `cd /data` 一致）。**`id_ed25519`、`id_ed25519.pub`、`api_secret.key`、`db_v2.sqlite3` 都在这个卷里，必须一起备份**；丢失 `id_ed25519` 会导致密钥轮换（客户端下次登录自动适配），丢失 `api_secret.key` 会使所有 token 失效。
+`rustdesk-utils` **不是系统命令**，是 `cargo build --release` 或服务端 Release tar 包里的二进制，裸机执行要用 `./target/release/rustdesk-utils ...`（或先 `install -m 755 ... /usr/local/bin/`），直接敲 `rustdesk-utils` 会报 `command not found`；Docker 镜像只有在构建前把二进制放进 `docker/rootfs/usr/bin/` 才带它。**更省事的首次建号方式**：在 compose 的 hbbs `environment` 里临时加 `API_ADMIN_PASSWORD`（可选 `API_ADMIN_USER`），`docker compose up -d` 后自动创建首个管理员账号，随后删掉该变量并 `docker compose up -d` 重建；之后所有账号管理都在 `http(s)://<host>:21114/admin` 后台完成，完全不需要 CLI。
+
+`docker-compose.yml` 已改为本地镜像、加入 `21114` 映射、数据卷 `./data:/data`（与 Dockerfile 的 `WORKDIR /data`、s6 脚本的 `cd /data` 一致），`build.context` 为 `./docker` 以匹配 `COPY rootfs /`。**`id_ed25519`、`id_ed25519.pub`、`api_secret.key`、`db_v2.sqlite3` 都在这个卷里，必须一起备份**；丢失 `id_ed25519` 会导致密钥轮换（客户端下次登录自动适配），丢失 `api_secret.key` 会使所有 token 失效。
 
 ### 6.2 客户端
 

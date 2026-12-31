@@ -214,9 +214,11 @@ Docker 部署时用 `docker exec -w /data hbbs rustdesk-utils adduser ...`（`ru
 
 ### 6.5 私有构建的首页：登录即入口
 
-私有构建（`kPrivateBuild = true`）下，首页左栏**不再显示本机 ID、一次性密码和「Your Desktop」提示**，设置入口单独保留；启动即弹出登录框，未登录时不能关闭，会话失效或登出会自动再次弹出。右侧「输入远程 ID」连接框保留，用于地址簿之外的直连。
+私有构建（`kPrivateBuild = true`）下，首页左栏**保留本机 ID 板**（含设置入口），但隐藏一次性密码板和「Your Desktop」提示；启动即弹出登录框，未登录时不能关闭，会话失效或登出会自动再次弹出。右侧「输入远程 ID」连接框保留，用于地址簿之外的直连。
 
-注意：**隐藏的是展示，不是 ID 本身**。客户端编译期只固化 `api-server`；登录成功后才写入 `custom-rendezvous-server` / `relay-server` / `key` 并向 hbbs 注册、持有 ID，所以「登录即入口」与「登录后下发」正好衔接：未登录时不产生 ID 展示，登录后由地址簿接管。地址簿 `/api/ab/peers` 返回的 `id` 正是这个 RustDesk ID，点击连接时用它寻址，因此 ID 不能从协议层删除 —— 去掉 UI 不影响被控，也不影响同账号设备的免密直连。
+保留 ID 板的原因很实际：地址簿 `/api/ab/peers` 返回的 `id` 正是本机 RustDesk ID，成员需要拿首页的 ID 去对照才能区分当前设备；ID 本身也不能从协议层删除，点击设备靠它寻址、免密 hash 也挂在它上面。客户端编译期只固化 `api-server`，登录成功后才写入 `custom-rendezvous-server` / `relay-server` / `key` 并向 hbbs 注册、持有 ID，所以「登录即入口」与「登录后下发」正好衔接。
+
+服务端的「组」标签页会固定请求 `/api/device-group/accessible`、`/api/users`、`/api/peers`；这三条已由自建 API 返回与地址簿同构的 JSON（设备组恒为空，用户/设备按同样权限可见），避免 404 空响应被 Dart 当成 JSON 解析而报 `FormatException`。
 
 ### 6.6 服务端管理后台：权限与设备分配
 

@@ -11,6 +11,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'models/platform_model.dart';
@@ -49,24 +50,53 @@ Future<void> launchPrivateRegisterPage() async {
 ///
 /// This is what makes "compile in only the API address, get everything else on
 /// login" possible: the installer contains no key and no hbbs/hbbr addresses.
-/// All three options are written in one `mainSetOptions` call so the Rust side
-/// builds a single `CheckIfRestart` and restarts the rendezvous mediator once,
-/// with every new value already in place. Upstream/official responses have none
-/// of these fields, so this is a no-op there.
+/// All three options are merged into the full option set and written in one
+/// `mainSetOptions` call, so the Rust side builds a single `CheckIfRestart` and
+/// restarts the rendezvous mediator once with every new value already in
+/// place. `mainSetOptions` REPLACES the whole set on the Rust side (see
+/// `ui_interface::try_set_options`), so sending only these three keys would
+/// wipe every other option, including the UI's `OPTIONS` snapshot used by
+/// `mainGetApiServer()`. Upstream/official responses have none of these
+/// fields, so this is a no-op there.
 void applyPrivateServerConfig({
   String? key,
   String? rendezvousServer,
   String? relayServer,
 }) {
   if (!kPrivateBuild) return;
-  final options = <String, String>{};
-  if (key != null && key.isNotEmpty) options['key'] = key;
+  final patch = <String, String>{};
+  if (key != null && key.isNotEmpty) patch['key'] = key;
   if (rendezvousServer != null && rendezvousServer.isNotEmpty) {
-    options['custom-rendezvous-server'] = rendezvousServer;
+    patch['custom-rendezvous-server'] = rendezvousServer;
   }
   if (relayServer != null && relayServer.isNotEmpty) {
-    options['relay-server'] = relayServer;
+    patch['relay-server'] = relayServer;
   }
-  if (options.isEmpty) return;
-  unawaited(bind.mainSetOptions(json: jsonEncode(options)));
+  if (patch.isEmpty) return;
+  unawaited(_applyPrivateServerConfig(patch));
+}
+
+Future<void> _applyPrivateServerConfig(Map<String, String> patch) async {
+  final Map<String, dynamic> current;
+  try {
+    current = jsonDecode(await bind.mainGetOptions()) as Map<String, dynamic>;
+  } catch (e) {
+    debugPrint('Failed to read options for private server config: $e');
+    return;
+  }
+  final options = <String, String>{
+    for (final e in current.entries)
+      if (e.value is String) e.key: e.value as String,
+  };
+  // Session restore sends the same values again; skip the IPC round-trip so it
+  // does not trigger a needless rendezvous mediator restart.
+  var changed = false;
+  for (final e in patch.entries) {
+    if (options[e.key] != e.value) {
+      options[e.key] = e.value;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  await bind.mainSetOptions(json: jsonEncode(options));
 }

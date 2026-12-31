@@ -94,16 +94,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: loadLogo(),
       ),
       buildTip(context),
-      // In a private build members connect through the account address book,
-      // so the local ID / one-time password board is never needed. The ID is
-      // still registered with hbbs and still used for peer connections.
-      if (kPrivateBuild)
+      // The local ID is still how a member tells machines apart in the
+      // account address book, so keep the ID board in private builds (it also
+      // carries the settings popup menu). Only the one-time password board is
+      // hidden: connections go through the address book instead.
+      if (!isOutgoingOnly) buildIDBoard(context),
+      if (!isOutgoingOnly && !kPrivateBuild) buildPasswordBoard(context),
+      if (isOutgoingOnly && kPrivateBuild)
         Align(
           alignment: Alignment.centerRight,
           child: buildPopupMenu(context),
         ),
-      if (!isOutgoingOnly && !kPrivateBuild) buildIDBoard(context),
-      if (!isOutgoingOnly && !kPrivateBuild) buildPasswordBoard(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),

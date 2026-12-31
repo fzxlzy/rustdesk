@@ -1281,6 +1281,26 @@ pub fn get_custom_rendezvous_server(custom: String) -> String {
 
 #[inline]
 pub fn get_api_server(api: String, custom: String) -> String {
+    // Private builds bake exactly one value into the installer: the account
+    // API address. `ui_interface::get_option()` reads the UI process' OPTIONS
+    // snapshot, which is a copy of `Config::get_options()` refreshed from the
+    // service over IPC and does not necessarily contain OVERWRITE_SETTINGS.
+    // Deriving the URL from that snapshot can therefore return an empty or
+    // relative string, and every Dart-side `$apiServer/api/...` request then
+    // fails with reqwest's `RelativeUrlWithoutBase` (address book, group
+    // info, audit, ...). Return the compile-time value directly instead;
+    // this also bypasses the exe-name license and custom-server fallbacks,
+    // neither of which should ever override a private deployment.
+    if crate::private_config::is_private_build() {
+        let mut res = crate::private_config::api_server();
+        if res.ends_with('/') {
+            res.pop();
+        }
+        // Upstream strips ":21114" from https URLs to reach the official web
+        // console on 443. A self-hosted API really listens on 21114, so that
+        // rewrite must not apply here.
+        return res;
+    }
     if Config::no_register_device() {
         return "".to_owned();
     }
@@ -1321,10 +1341,9 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    // Private builds have no official Web console to fall back to. The API
-    // address is injected into `api-server` by private_config::apply(), so the
-    // `api` argument is normally returned above; this is an explicit guard
-    // rather than a reachable path.
+    // Private builds have no official Web console to fall back to.
+    // `get_api_server()` returns private_config::api_server() directly, so this
+    // is an explicit guard rather than a reachable path.
     if crate::private_config::is_private_build() {
         return String::new();
     }

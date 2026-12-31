@@ -76,7 +76,40 @@ void applyPrivateServerConfig({
   unawaited(_applyPrivateServerConfig(patch));
 }
 
+/// Derive the hbbs/relay hosts from the baked-in API address.
+///
+/// A private deployment keeps the API, hbbs and hbbr on one host. When hbbs is
+/// started without `-r`/`RELAY`, `server_settings()` cannot resolve a host and
+/// the login response carries empty `rendezvous_server` / `relay_server`. In
+/// that case fall back to the API host plus the default hbbs (21116, added by
+/// the Rust side) and relay (21117) ports, so configuring one domain is always
+/// enough to get online. IPv6 hosts are re-bracketed for `host:port` use.
+Map<String, String> _deriveServerConfig(String api) {
+  final trimmed = api.trim();
+  if (trimmed.isEmpty) return <String, String>{};
+  final uri = Uri.tryParse(trimmed.contains('://') ? trimmed : 'http://$trimmed');
+  var host = uri?.host ?? '';
+  if (host.isEmpty) return <String, String>{};
+  if (host.contains(':')) host = '[$host]';
+  return <String, String>{
+    'custom-rendezvous-server': host,
+    'relay-server': '$host:21117',
+  };
+}
+
 Future<void> _applyPrivateServerConfig(Map<String, String> patch) async {
+  // The account API normally delivers all three values. Fill in the two hosts
+  // from the baked API address when they are missing, otherwise an empty
+  // login-delivered host leaves `start_all`'s private guard with no server to
+  // connect to and the device never registers with hbbs.
+  if (!patch.containsKey('custom-rendezvous-server') ||
+      !patch.containsKey('relay-server')) {
+    final derived = _deriveServerConfig(await bind.mainGetApiServer());
+    for (final e in derived.entries) {
+      patch.putIfAbsent(e.key, () => e.value);
+    }
+  }
+  if (patch.isEmpty) return;
   final Map<String, dynamic> current;
   try {
     current = jsonDecode(await bind.mainGetOptions()) as Map<String, dynamic>;

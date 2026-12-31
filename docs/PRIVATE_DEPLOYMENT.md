@@ -114,7 +114,8 @@ Dart: LoginResponse → applyPrivateServerConfig()
 - **只有登录过的机器才在列表里，也才可被打洞/中继**：未登录时客户端既不连官方、也没有正确的 hbbs 地址和公钥，本机尚未注册；这与「获取当前账号所登录的所有机器」的语义一致。
 - **下发只发生在已认证接口**：`/api/login` 成功后、`/api/currentUser` 带有效 token 时，以及邀请码校验通过的 `/api/register`。公钥本身不是秘密（用于加密而非认证），但纳入账号体系管理更一致。
 - **会话恢复也下发**：token 持久化在本地时，客户端启动走 `/api/currentUser`，同样会刷新三个值，因此长期不重新登录的客户端也能跟上服务端变更。
-- 服务端 `Verify server` 的 HTTPS 冒烟测试已断言登录、会话恢复、注册三个响应中的 `key` / `rendezvous_server` / `relay_server`。
+- **服务端没配 `RELAY` 也能接入**：`server_settings()` 解析不到主机时，响应里**省略**这两个字段（不下发空串），`private_config.dart` 从编译期固化的 `api-server` 推导同一主机的 hbbs（21116）与 relay（21117）。这样「只配置一个域名」才真正成立；若下发了空串，Dart 会跳过写入，`start_all` 的私有守卫就永远不发起连接，表现为底部一直「正在接入 RustDesk 网络」且地址簿设备全部离线。`GET /api/health` 会回显实际下发的三个值，便于一条 curl 核对。
+- 服务端 `Verify server` 的 HTTPS 冒烟测试已断言登录、会话恢复、注册三个响应中的 `key` / `rendezvous_server` / `relay_server`，以及 `/api/health` 的回显。
 
 ## 6. 部署步骤
 
@@ -238,6 +239,18 @@ Docker 部署时用 `docker exec -w /data hbbs rustdesk-utils adduser ...`（`ru
 - 把任意设备**自由分配**给任意账号，改别名 / 备注，或移除设备记录（设备下次登录会自动重新登记，不会永久丢失）。
 
 安全约束：管理员不能删除自己、不能撤销自己的管理员角色、不能删掉最后一个管理员；所有管理接口每次请求都重新校验 `is_admin`，仅打开 HTML 页面不获得任何权限。接口清单见服务端 `docs/environment-variables.md` 的 Administration console 小节；`Verify server` 工作流已把后台页面、403 拦截、提权、设备分配、强制下线和删除纳入 HTTPS 冒烟测试。
+
+### 6.7 自定义设备 ID（纯数字）
+
+上游开源 hbbs 对 TCP `RegisterPk`（即「更改 ID」请求）直接返回 `NOT_SUPPORT`，因为自定义 ID 属于 Pro 功能；同时 upstream `hbb_common::is_valid_custom_id` 要求 ID 以字母开头。私有化版本已打通这条链路：
+
+| 端 | 改动 |
+|---|---|
+| 客户端 Dart | `changeIdDialog()` 在私有构建下把规则换成「仅允许数字 + 长度 6-16」，输入框直接限制只能输数字，提示文案用 `id_change_tip_private` |
+| 客户端 Rust | `ui_interface::change_id_shared_()` 私有构建下改用 `private_config::is_valid_private_id()`，绕开未改动的 hbb_common submodule |
+| 服务端 | `rendezvous_server.rs::handle_tcp` 的 `RegisterPk` 分支由 `NOT_SUPPORT` 改为 `handle_register_pk_tcp()`：纯数字格式校验 → 用 `old_id` 的机器 uuid 验明身份 → 新 ID 冲突检查 → 同步更新内存 peer map、`peer` 表和 `api_device` 表 |
+
+因此成员可以在「设置 → 网络 → 更改 ID」里指定 6-16 位纯数字 ID，便于在地址簿里区分设备；改 ID 时后台地址簿记录会一并迁移，不会残留一条离线的旧 ID。失败时服务端返回 `INVALID_ID_FORMAT` / `ID_EXISTS` / `UUID_MISMATCH`，客户端会显示对应提示。注意纯数字 ID 与 RustDesk 自动生成的 ID 格式相同，若选到的号码已被占用会提示 "Not available"，换一个即可。
 
 ## 7. 验证清单
 

@@ -49,6 +49,17 @@ pub fn is_private_build() -> bool {
     !SERVER_HOST.is_empty()
 }
 
+/// Custom IDs in a private build are digits only, 6-16 characters.
+///
+/// Upstream `hbb_common::is_valid_custom_id` requires a leading letter and
+/// lives in the untouched submodule, so private builds use their own check.
+/// Keep in sync with `changeIdDialog`'s rules and the server's
+/// `is_valid_private_id` in rendezvous_server.rs.
+#[inline]
+pub fn is_valid_private_id(id: &str) -> bool {
+    id.len() >= 6 && id.len() <= 16 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// The API base URL the client must know before it can log in.
 pub fn api_server() -> String {
     if !API_SERVER.is_empty() {

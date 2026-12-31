@@ -1560,7 +1560,14 @@ pub async fn change_id_shared(id: String, old_id: String) -> String {
 }
 
 pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
-    if !hbb_common::is_valid_custom_id(&id) {
+    // A private build only accepts numeric custom IDs, so it cannot use the
+    // upstream check from the hbb_common submodule (which requires a letter).
+    let valid = if crate::private_config::is_private_build() {
+        crate::private_config::is_valid_private_id(&id)
+    } else {
+        hbb_common::is_valid_custom_id(&id)
+    };
+    if !valid {
         log::debug!(
             "debugging invalid id: \"{id}\", len: {}, base64: \"{}\"",
             id.len(),

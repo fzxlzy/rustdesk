@@ -19,6 +19,7 @@ import 'package:flutter_hbb/utils/http_service.dart' as http;
 import '../../common.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
+import '../../private_config.dart';
 import 'address_book.dart';
 
 void clientClose(SessionID sessionId, FFI ffi) async {
@@ -77,11 +78,19 @@ void changeIdDialog() {
   TextEditingController controller = TextEditingController();
   final RxString rxId = controller.text.trim().obs;
 
-  final rules = [
-    RegexValidationRule('starts with a letter', RegExp(r'^[a-zA-Z]')),
-    LengthRangeValidationRule(6, 16),
-    RegexValidationRule('allowed characters', RegExp(r'^[\w-]*$'))
-  ];
+  // Private (self-hosted) deployments use numeric-only custom IDs, which are
+  // easier to read out and match the server-side check. Official builds keep
+  // the upstream letter-prefixed rules.
+  final List<ValidationRule> rules = kPrivateBuild
+      ? [
+          RegexValidationRule('digits only', RegExp(r'^[0-9]+$')),
+          LengthRangeValidationRule(6, 16),
+        ]
+      : [
+          RegexValidationRule('starts with a letter', RegExp(r'^[a-zA-Z]')),
+          LengthRangeValidationRule(6, 16),
+          RegexValidationRule('allowed characters', RegExp(r'^[\w-]*$')),
+        ];
 
   gFFI.dialogManager.show((setState, close, context) {
     submit() async {
@@ -127,7 +136,8 @@ void changeIdDialog() {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(translate("id_change_tip")),
+          Text(translate(
+              kPrivateBuild ? 'id_change_tip_private' : 'id_change_tip')),
           const SizedBox(
             height: 12.0,
           ),
@@ -139,7 +149,7 @@ void changeIdDialog() {
                 suffixStyle: const TextStyle(fontSize: 12, color: Colors.grey)),
             inputFormatters: [
               LengthLimitingTextInputFormatter(16),
-              // FilteringTextInputFormatter(RegExp(r"[a-zA-z][a-zA-z0-9\_]*"), allow: true)
+              if (kPrivateBuild) FilteringTextInputFormatter.digitsOnly,
             ],
             controller: controller,
             autofocus: true,

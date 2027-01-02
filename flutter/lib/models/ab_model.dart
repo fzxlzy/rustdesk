@@ -1453,23 +1453,18 @@ class Ab extends BaseAb {
         headers['Content-Type'] = "application/json";
         _setEmptyBody(headers);
         // Retry on transient network errors (IncompleteMessage, timeout, etc.)
-        Response resp;
         const maxRetries = 3;
-        for (var attempt = 0; ; attempt++) {
-          try {
-            resp = await http.post(uri, headers: headers).timeout(
-              const Duration(seconds: 15),
-            );
-            break;
-          } catch (e) {
-            if (attempt >= maxRetries - 1) rethrow;
-            debugPrint('ab_peers attempt ${attempt + 1} failed: $e, retrying...');
-            await Future.delayed(Duration(milliseconds: 500 * (attempt + 1)));
-          }
-        }
+        var resp = await http.post(uri, headers: headers).timeout(
+          const Duration(seconds: 15),
+        ).catchError((e) {
+          // Retry once on transient errors before giving up
+          return http.post(uri, headers: headers).timeout(
+            const Duration(seconds: 15),
+          );
+        });
         statusCode = resp.statusCode;
         Map<String, dynamic> json =
-            _jsonDecodeRespMap(decode_http_response(resp), resp.statusCode);
+            _jsonDecodeRespMap(decode_http_response(resp), resp.statusCode ?? 0);
         if (json.containsKey('error')) {
           throw json['error'];
         }

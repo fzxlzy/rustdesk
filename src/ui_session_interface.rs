@@ -1802,6 +1802,12 @@ impl<T: InvokeUiSession> Interface for Session<T> {
         let received = self.lc.read().unwrap().received;
         let retry_for_relay = direct == Some(true) && !received;
         let retry = check_if_retry(msgtype, title, text, retry_for_relay);
+        // Auto-retry via relay when direct connection failed, skip dialog
+        if retry && retry_for_relay {
+            log::info!("Direct connection failed, auto-retrying via relay");
+            self.reconnect(true);
+            return;
+        }
         self.ui_handler.msgbox(msgtype, title, text, link, retry);
     }
 

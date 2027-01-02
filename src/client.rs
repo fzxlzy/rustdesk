@@ -5069,6 +5069,10 @@ pub trait Interface: Send + Clone + 'static + Sized {
         self.get_lch().write().unwrap().received = received;
     }
 
+    /// Reconnect forcing the relay path. Default is a no-op; `Session` overrides
+    /// it. Used by `on_establish_connection_error` to auto-fall back to relay.
+    fn reconnect_relay(&self) {}
+
     fn on_establish_connection_error(&self, err: String) {
         let title = "Connection Error";
         let text = err.to_string();
@@ -5090,21 +5094,21 @@ pub trait Interface: Send + Clone + 'static + Sized {
         // force relay
         let errno = errno::errno().0;
         log::error!("Connection closed: {err}({errno})");
-        if direct == Some(true)
-            && ((cfg!(windows) && (errno == 10054 || err.contains("10054")))
-                || (!cfg!(windows) && (errno == 104 || err.contains("104")))
-                || (!err.contains("Failed") && err.contains("deadline")))
-        // deadline: https://github.com/rustdesk/rustdesk-server-pro/discussions/325, most likely comes from secure tcp timeout
-        {
+        // Auto-fallback to relay on ANY direct connection failure.
+        // Previously this required specific errno (10054/104) or "deadline" in the
+        // error text, which missed common cases like "tcp connection failed" and
+        // left the UI stuck on "Connecting..." forever.
+        if direct == Some(true) {
             relay_hint = true;
             if !received {
                 relay_hint_type = "relay-hint2"
             }
         }
 
-        // relay-hint
+        // relay-hint: auto-retry via relay without showing dialog
         if cfg!(feature = "flutter") && relay_hint {
-            self.msgbox(relay_hint_type, title, &text, "");
+            log::info!("Auto-retrying via relay after direct connection failed");
+            self.reconnect_relay();
         } else {
             self.msgbox("error", title, &text, "");
         }

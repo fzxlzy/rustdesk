@@ -2368,15 +2368,26 @@ async fn secure_tcp_impl(conn: &mut Stream, key: &str, log_on_success: bool) -> 
 }
 
 /// The server's key exchange on `conn`. `Ok(true)` once the stream is encrypted. `Ok(false)`
-/// when the server sent something else first, nothing parseable, or closed: `secure_tcp`
-/// tolerates that for servers from before the exchange, `secure_tcp_required` does not.
+/// when the server sent something else first, nothing parseable, closed, or the short wait
+/// for its initiation timed out: `secure_tcp` tolerates that for servers from before the
+/// exchange, `secure_tcp_required` does not.
+// How long to wait for the server's key exchange before concluding it does not
+// initiate one (every OSS rustdesk-server build): a supporting server replies
+// within a round trip, so two seconds leave ample headroom while keeping the
+// plaintext fallback fast instead of burning READ_TIMEOUT (18 s) per attempt.
+const KEY_EXCHANGE_WAIT: u64 = 2_000;
+
 async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> ResultType<bool> {
     let rs_pk = get_rs_pk(key);
     let Some(rs_pk) = rs_pk else {
         bail!("Handshake failed: invalid public key from rendezvous server");
     };
-    match timeout(READ_TIMEOUT, conn.next()).await? {
-        Some(Ok(bytes)) => {
+    // The wait itself is tolerated exactly like a server that never initiates
+    // the exchange: a timeout used to propagate as a hard error through the
+    // `?` below, so every punch against a server without exchange support
+    // stalled for the full wait and then died before the punch was sent.
+    match timeout(KEY_EXCHANGE_WAIT, conn.next()).await {
+        Ok(Some(Ok(bytes))) => {
             if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
                 match msg_in.union {
                     Some(rendezvous_message::Union::KeyExchange(ex)) => {
